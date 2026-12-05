@@ -230,6 +230,7 @@ describe("applyToJob cover letter", () => {
 });
 
 describe("applyToJob tailored CV", () => {
+  // Renders two PDFs in Chromium (the CV, then the tailored one): slow on CI's Windows machines.
   it("uploads a CV tailored to the job when the form asks for one", async () => {
     await renderCvPdf(testCv, path.join(dir, "cv.pdf"));
     const t = setup(
@@ -247,7 +248,7 @@ describe("applyToJob tailored CV", () => {
     const tailored = path.join(dir, "cvs");
     const files = fs.readdirSync(tailored, { recursive: true }).map(String);
     expect(files.some((f) => f.endsWith("Ada-Khan-CV.pdf"))).toBe(true);
-  });
+  }, 45_000);
 
   it("falls back to the original CV when tailoring fails, and says so", async () => {
     const t = setup(

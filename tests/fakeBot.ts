@@ -1,8 +1,10 @@
 import process from "node:process";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import type { TaskCommand } from "../src/runner/tasks.ts";
 
-const PROMPT = path.join(import.meta.dirname, "..", "src", "prompt.ts");
+// A file URL: on Windows a drive path (D:\...) is not something import() accepts.
+const PROMPT = pathToFileURL(path.join(import.meta.dirname, "..", "src", "prompt.ts")).href;
 
 /** Stand-in bot commands: small Node scripts keyed by the task's command. */
 export const FAKE_BOT: Partial<Record<TaskCommand, string>> = {

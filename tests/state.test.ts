@@ -12,7 +12,15 @@ const tmp = () => {
   dirs.push(d);
   return d;
 };
+// Windows can't delete a database that is still open: close every store before its folder goes.
+const stores: StateStore[] = [];
+const open = (dir: string) => {
+  const s = new StateStore(dir);
+  stores.push(s);
+  return s;
+};
 afterEach(() => {
+  for (const s of stores.splice(0)) s.close();
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -37,7 +45,7 @@ const verdict = (
 describe("StateStore (SQLite)", () => {
   it("creates the database, persists across instances, and round-trips jobs exactly", () => {
     const dir = tmp();
-    const s = new StateStore(dir);
+    const s = open(dir);
     const j = job({
       id: "t:1",
       applyUrl: "https://apply",
@@ -52,7 +60,7 @@ describe("StateStore (SQLite)", () => {
     s.setProfileHash("abc");
     s.close();
     expect(fs.existsSync(path.join(dir, "jobcrane.sqlite"))).toBe(true);
-    const again = new StateStore(dir);
+    const again = open(dir);
     expect(again.getJob("t:1")).toEqual({ ...j, title: "Renamed" });
     expect(again.getMatch("t:1")).toEqual(verdict("t:1", 90));
     expect(again.pendingApplications(70).map((x) => x.id)).toEqual(["t:1"]);
@@ -61,7 +69,7 @@ describe("StateStore (SQLite)", () => {
     expect(again.countJobs()).toBe(1);
   });
   it("excludes applied jobs from pending but retries failed and login_required ones", () => {
-    const s = new StateStore(tmp());
+    const s = open(tmp());
     s.upsertJobs([job({ id: "t:1" }), job({ id: "t:2" }), job({ id: "t:3" }), job({ id: "t:4" })]);
     for (const id of ["t:1", "t:2", "t:3", "t:4"]) s.setMatch(verdict(id, 80));
     s.recordApplication({
@@ -120,7 +128,7 @@ describe("StateStore (SQLite)", () => {
     ).toEqual(["t:1", "t:2", "t:3", "t:4"]);
   });
   it("orders pending by score and respects the threshold", () => {
-    const s = new StateStore(tmp());
+    const s = open(tmp());
     s.upsertJobs([job({ id: "a" }), job({ id: "b" }), job({ id: "c" })]);
     s.setMatch(verdict("a", 75));
     s.setMatch(verdict("b", 95));
@@ -130,7 +138,7 @@ describe("StateStore (SQLite)", () => {
     expect(s.topMatches(2).map((m) => m.jobId)).toEqual(["c", "b"]);
   });
   it("re-qualifies stored verdicts when the threshold is lowered (rule lives in the query)", () => {
-    const s = new StateStore(tmp());
+    const s = open(tmp());
     s.upsertJobs([job({ id: "a" }), job({ id: "b" })]);
     s.setMatch(verdict("a", 65, "skip"));
     s.setMatch({ ...verdict("b", 65, "skip"), rateCheck: "fail" });
@@ -143,7 +151,7 @@ describe("StateStore (SQLite)", () => {
     ]);
   });
   it("updateApplicationStatus edits an existing record or creates a manual one", () => {
-    const s = new StateStore(tmp());
+    const s = open(tmp());
     s.upsertJobs([job({ id: "a" }), job({ id: "b" })]);
     s.recordApplication({
       jobId: "a",
@@ -168,7 +176,7 @@ describe("StateStore (SQLite)", () => {
     expect(s.updateApplicationStatus("nope", "applied", "")).toBe(false);
   });
   it("unscoredJobs leaves out matched, rejected, and applied jobs", () => {
-    const s = new StateStore(tmp());
+    const s = open(tmp());
     s.upsertJobs(["a", "b", "c", "d", "e"].map((id) => job({ id })));
     s.setMatch(verdict("a", 50, "skip"));
     s.reject("b", "onsite");
@@ -200,7 +208,7 @@ describe("StateStore (SQLite)", () => {
     expect(s.jobsBySource()).toEqual([{ source: "test", n: 5 }]);
   });
   it("rejects a corrupt row loudly instead of returning garbage", () => {
-    const s = new StateStore(tmp());
+    const s = open(tmp());
     s.upsertJobs([job({ id: "t:1" })]);
     // simulate external corruption of an enum column
     (s as unknown as { db: { exec(sql: string): void } }).db.exec(
@@ -213,7 +221,7 @@ describe("StateStore (SQLite)", () => {
 const q = (over: Record<string, unknown> = {}) => MatchQuery.parse(over);
 const ids = (r: { items: Array<{ jobId: string }> }) => r.items.map((m) => m.jobId);
 const seed = () => {
-  const s = new StateStore(tmp());
+  const s = open(tmp());
   s.upsertJobs([
     job({
       id: "a",
@@ -320,7 +328,7 @@ describe("queryMatches", () => {
 
 describe("notes", () => {
   it("adds, lists newest first, edits, counts, and deletes notes per job", () => {
-    const s = new StateStore(tmp());
+    const s = open(tmp());
     s.upsertJobs([job({ id: "a" }), job({ id: "b" })]);
     s.setMatch(verdict("a", 90));
     const first = s.addNote("a", "Called the recruiter")!;
@@ -341,7 +349,7 @@ describe("notes", () => {
     expect(s.listNotes("a").map((n) => n.id)).toEqual([first.id]);
   });
   it("refuses notes for unknown jobs", () => {
-    const s = new StateStore(tmp());
+    const s = open(tmp());
     expect(s.addNote("missing", "hello")).toBeUndefined();
     expect(s.listNotes("missing")).toEqual([]);
   });
