@@ -18,7 +18,8 @@ const target = {
   home: "/Users/José Ñ/Library/Application Support/Jobcrane",
 };
 
-describe("shellScript", () => {
+// The sh script is for macOS and Linux; Windows gets jobcrane.cmd (cmdScript, below).
+describe.skipIf(process.platform === "win32")("shellScript", () => {
   it("runs the app's CLI as Node with the app's home, passing arguments through", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-sh-"));
     try {

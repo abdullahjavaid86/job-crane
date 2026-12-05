@@ -78,7 +78,8 @@ describe("renderPlist", () => {
   });
 });
 
-describe("LaunchdService", () => {
+// launchd and its sh launcher exist only on macOS-like systems; nothing here runs on Windows.
+describe.skipIf(process.platform === "win32")("LaunchdService", () => {
   it("installs: stops any old copy, writes the agent, and starts it", async () => {
     const home = tmp();
     const { calls, exec } = fakeLaunchctl();
@@ -197,7 +198,7 @@ describe("portFree", () => {
   });
 });
 
-describe("renderLauncher", () => {
+describe.skipIf(process.platform === "win32")("renderLauncher", () => {
   it("passes launchd's arguments through, quoting paths with spaces and quotes", () => {
     const dir = tmp();
     const script = path.join(dir, "run");

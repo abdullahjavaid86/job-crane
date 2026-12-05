@@ -71,7 +71,14 @@ jobs:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: pnpm dist --publish never
+        shell: bash
+        # A secret that isn't set arrives as an empty string, which electron-builder reads as a
+        # certificate path (the project folder) and fails on. Unset the empty ones: no signing.
+        run: |
+          for name in CSC_LINK CSC_KEY_PASSWORD WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then unset "$name"; fi
+          done
+          pnpm dist --publish never
       - name: App tests (development build)
         shell: bash
         env:
