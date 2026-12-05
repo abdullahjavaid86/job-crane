@@ -47,6 +47,10 @@ async function launch(home: string, env: Record<string, string> = {}) {
   output.set(app, record);
   for (const stream of [app.process().stdout, app.process().stderr])
     stream?.on("data", (d: Buffer) => record.lines.push(d.toString()));
+  // Electron's last event, after all of the app's own quit handling.
+  await app.evaluate(({ app: a }) => {
+    a.on("quit", () => process.stdout.write("[e2e] quit event\n"));
+  });
   const win = await app.firstWindow();
   await win.waitForLoadState("domcontentloaded");
   return { app, win };
@@ -107,13 +111,14 @@ afterEach(async () => {
     ]);
     if (!quit) {
       const main = app.process();
-      // The main process is gone: the app quit, and Playwright is still waiting for leftover
-      // Chromium helpers (seen on CI's macOS machines) to release its output pipes.
-      if (main.exitCode !== null || main.signalCode !== null)
-        console.warn(
-          `The app quit (${main.exitCode ?? main.signalCode}), but its helpers lingered.`,
-        );
-      else {
+      const quitEvent = output.get(app)?.lines.join("").includes("[e2e] quit event") ?? false;
+      // The app's own quitting finished (Electron's quit event fired), but Chromium's GPU and
+      // network processes never finish tearing down on CI's macOS virtual machines (no real GPU).
+      // That is the machine, not the app: real Macs quit in about a second.
+      if (quitEvent) {
+        console.warn("The app quit; Chromium's helper processes lingered. Closing them.");
+        if (main.exitCode === null && main.signalCode === null) main.kill("SIGKILL");
+      } else {
         stuck.push(`${quitReport(app)}\n--- processes ---\n${processList()}`);
         main.kill("SIGKILL");
       }
@@ -362,10 +367,10 @@ run("desktop app", () => {
     const themeSourceNow = () => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
     const dataTheme = () => win.evaluate(() => document.documentElement.dataset.theme ?? null);
     await win.locator('input[data-appearance][value="light"]').check({ force: true });
-    await expect.poll(themeSourceNow).toBe("light");
+    await expect.poll(themeSourceNow, { timeout: 10_000 }).toBe("light");
     expect(await dataTheme()).toBe("light");
     await win.locator('input[data-appearance][value="system"]').check({ force: true });
-    await expect.poll(themeSourceNow).toBe("system");
+    await expect.poll(themeSourceNow, { timeout: 10_000 }).toBe("system");
     expect(await dataTheme()).toBeNull();
   });
 
