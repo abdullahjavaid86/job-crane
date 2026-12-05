@@ -124,6 +124,12 @@ try {
     code = 1;
     console.log(`--- app output ---\n${output.slice(-3000)}`);
   }
-  fs.rmSync(home, { recursive: true, force: true });
+  // Windows releases a killed app's file locks a moment later: retry, and never fail the smoke test
+  // over a temporary folder.
+  try {
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  } catch (err) {
+    console.warn(`Could not remove ${home}: ${err.message}`);
+  }
   process.exit(code);
 }
