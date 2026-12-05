@@ -34,12 +34,19 @@ function newHome(): string {
   return home;
 }
 
+/** Each app's own output and home, printed when it fails to quit. */
+const output = new WeakMap<ElectronApplication, { home: string; lines: string[] }>();
+
 async function launch(home: string, env: Record<string, string> = {}) {
   const app = await electron.launch({
     args: [MAIN],
     env: { ...process.env, JOBCRANE_HOME: home, ...env } as Record<string, string>,
   });
   apps.push(app);
+  const record = { home, lines: [] as string[] };
+  output.set(app, record);
+  for (const stream of [app.process().stdout, app.process().stderr])
+    stream?.on("data", (d: Buffer) => record.lines.push(d.toString()));
   const win = await app.firstWindow();
   await win.waitForLoadState("domcontentloaded");
   return { app, win };
@@ -49,7 +56,8 @@ const portOf = (url: string) => Number(new URL(url).port);
 
 /** A TCP server that accepts and never answers: an AI provider that keeps a run busy. */
 async function silentServer(): Promise<number> {
-  const server = net.createServer(() => {});
+  // The bot's connection is reset when its run is stopped; on Windows that is an error event.
+  const server = net.createServer((socket) => socket.on("error", () => {}));
   servers.push(server);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   return (server.address() as net.AddressInfo).port;
@@ -69,11 +77,34 @@ beforeAll(() => {
     throw new Error("Run `pnpm build` first: dist/electron/main.js is missing.");
 });
 
+/** The app's output and the end of its dashboard log, for a quit that never finished. */
+function quitReport(app: ElectronApplication): string {
+  const record = output.get(app);
+  const log = record ? path.join(record.home, "data", "logs", "dashboard.log") : "";
+  const tail = log && fs.existsSync(log) ? fs.readFileSync(log, "utf8").slice(-4000) : "(none)";
+  return `The app did not quit within 30 s.\n--- app output ---\n${record?.lines.join("") ?? ""}\n--- dashboard.log ---\n${tail}`;
+}
+
 afterEach(async () => {
-  for (const app of apps.splice(0)) await app.close().catch(() => {});
+  // A quit that hangs fails the test with the app's own output, instead of a bare hook timeout.
+  const stuck: string[] = [];
+  for (const app of apps.splice(0)) {
+    const quit = await Promise.race([
+      app.close().then(
+        () => true,
+        () => true,
+      ),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 30_000)),
+    ]);
+    if (!quit) {
+      stuck.push(quitReport(app));
+      app.process().kill("SIGKILL");
+    }
+  }
   for (const child of children.splice(0)) child.kill();
   for (const server of servers.splice(0)) server.close();
   for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true });
+  if (stuck.length) throw new Error(stuck.join("\n\n"));
 });
 
 run("desktop app", () => {
@@ -114,7 +145,11 @@ run("desktop app", () => {
 
   it("goes to a section from the View menu", async () => {
     const { app, win } = await launch(newHome());
-    await expect.poll(() => win.title(), { timeout: 15_000 }).toMatch(/Jobcrane$/);
+    // Without a CV the app first takes the page to the CV upload; on a slow machine that would
+    // override a section chosen before it happens.
+    await expect
+      .poll(() => win.evaluate(() => location.hash), { timeout: 15_000 })
+      .toBe("#/settings/cv");
     await app.evaluate(({ Menu }) => {
       const view = Menu.getApplicationMenu()!.items.find((i) => i.label === "View")!;
       view.submenu!.items.find((i) => i.label === "Schedules")!.click();
