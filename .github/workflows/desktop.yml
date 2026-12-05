@@ -56,6 +56,9 @@ jobs:
             exit 1
           fi
       - run: pnpm install --frozen-lockfile
+      # The tests drive Playwright's own Chromium. Without it the app falls back to Google Chrome,
+      # which is much slower headless; --with-deps adds the system libraries it needs on Linux.
+      - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm check
       - name: Allow Electron's sandbox (Ubuntu restricts user namespaces)
         if: runner.os == 'Linux'
