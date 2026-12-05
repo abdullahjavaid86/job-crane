@@ -58,11 +58,12 @@ app.stdout.on("data", (d) => (output += d));
 app.stderr.on("data", (d) => (output += d));
 
 let code = 0;
+let base = "";
 try {
   const instance = await until("the dashboard", async () =>
     JSON.parse(fs.readFileSync(path.join(data, "dashboard.json"), "utf8")),
   );
-  const base = `http://127.0.0.1:${instance.port}`;
+  base = `http://127.0.0.1:${instance.port}`;
   check("dashboard started", true, base);
   const page = await fetch(`${base}/`);
   check("serves the page", page.ok && (await page.text()).includes("<title>Jobcrane</title>"));
@@ -97,13 +98,27 @@ try {
     sleep(15_000).then(() => false),
   ]);
   if (!exited) app.kill("SIGKILL");
-  // The server notices the app is gone and removes its note on the way out.
-  const cleaned = await until(
-    "the server to stop",
-    async () => !fs.existsSync(path.join(data, "dashboard.json")),
-    15_000,
-  ).catch(() => false);
-  check("server stops with the app", Boolean(cleaned));
+  // The server stops with the app: it no longer answers.
+  const answers = () =>
+    fetch(`${base}/api/auth`).then(
+      () => true,
+      () => false,
+    );
+  const stopped =
+    Boolean(base) &&
+    (await until("the server to stop", async () => !(await answers()), 15_000).catch(() => false));
+  check("server stops with the app", Boolean(stopped));
+  // Elsewhere it notices the app is gone and removes its note on the way out. On Windows the kill
+  // above is immediate and takes the server with it before it can; the next launch ignores a note
+  // whose process is gone.
+  if (process.platform !== "win32") {
+    const cleaned = await until(
+      "the server's note to go",
+      async () => !fs.existsSync(path.join(data, "dashboard.json")),
+      15_000,
+    ).catch(() => false);
+    check("server removes its note", Boolean(cleaned));
+  }
   console.log(results.join("\n"));
   if (results.some((r) => r.startsWith("FAIL"))) {
     code = 1;

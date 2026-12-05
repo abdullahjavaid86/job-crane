@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -77,6 +77,15 @@ beforeAll(() => {
     throw new Error("Run `pnpm build` first: dist/electron/main.js is missing.");
 });
 
+/** What is still running, for a quit that never finished. */
+function processList(): string {
+  if (process.platform === "win32") return "(not collected on Windows)";
+  return execFileSync("ps", ["-A", "-o", "pid,ppid,etime,command"], { encoding: "utf8" })
+    .split("\n")
+    .filter((line) => /electron|cli\.ts|jobcrane/i.test(line))
+    .join("\n");
+}
+
 /** The app's output and the end of its dashboard log, for a quit that never finished. */
 function quitReport(app: ElectronApplication): string {
   const record = output.get(app);
@@ -97,8 +106,17 @@ afterEach(async () => {
       new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 30_000)),
     ]);
     if (!quit) {
-      stuck.push(quitReport(app));
-      app.process().kill("SIGKILL");
+      const main = app.process();
+      // The main process is gone: the app quit, and Playwright is still waiting for leftover
+      // Chromium helpers (seen on CI's macOS machines) to release its output pipes.
+      if (main.exitCode !== null || main.signalCode !== null)
+        console.warn(
+          `The app quit (${main.exitCode ?? main.signalCode}), but its helpers lingered.`,
+        );
+      else {
+        stuck.push(`${quitReport(app)}\n--- processes ---\n${processList()}`);
+        main.kill("SIGKILL");
+      }
     }
   }
   for (const child of children.splice(0)) child.kill();
