@@ -95,7 +95,8 @@ once in the bot's browser; also a dashboard run from Settings → Job sites; nev
   - Windows is x64 only: `@napi-rs/canvas`, which pdf.js needs, has no win32-arm64 build.
   - Checks: `tests/electron.e2e.test.ts` (dev build, Playwright, `JOBCRANE_E2E_ELECTRON=1`) and
     `scripts/smoke-app.mjs` (packaged app over HTTP; Playwright cannot drive it with inspect off).
-    CI: `.github/workflows/desktop.yml`.
+    CI: `.github/workflows/desktop.yml` builds and tests on every push to `main` and publishes
+    release `v<version>` when that version has no release yet (pre-release for `x.y.z-beta.N`).
 
 ## Data (`data/` in the app home, gitignored; override with `JOBCRANE_DATA_DIR`)
 

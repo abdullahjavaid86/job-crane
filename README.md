@@ -364,10 +364,12 @@ node scripts/smoke-app.mjs release/mac/Jobcrane.app/Contents/MacOS/Jobcrane  # p
 
 ### Releasing a version
 
-1. Set `version` in `package.json`, then push a tag: `git tag v0.2.0 && git push origin v0.2.0`.
-2. The **Desktop app** workflow builds and tests the installers on macOS, Windows, and Ubuntu and
-   attaches them, with the `latest*.yml` update files, to a **draft** release.
-3. Publishing the draft releases the version: installed apps see it at their next check.
+Releases are automatic. Every push to `main` builds and tests the installers on macOS, Windows, and
+Ubuntu (the **Desktop app** workflow). When all three pass and `package.json` has a version with no
+release yet, the workflow publishes release `v<version>` with the installers and the `latest*.yml`
+update files; installed apps see it at their next check. So to release: raise the version in the
+pull request (see `docs/versioning.md`) and merge it. A version like `1.2.0-beta.1` is published as
+a pre-release, which installed apps don't update to.
 
 Signing is optional. With the repository secrets `CSC_LINK` and `CSC_KEY_PASSWORD` (macOS, an
 Apple Developer ID certificate) or `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` (Windows), the

@@ -44,11 +44,14 @@ Look at everything that changed since the last release and raise the part for th
   becomes MINOR). Never raise it twice for the same release.
 - Raising MINOR resets PATCH to 0 (1.4.2 → 1.5.0); raising MAJOR resets both (1.4.2 → 2.0.0).
 - Edit `"version"` by hand, or with `pnpm version <major|minor|patch> --no-git-tag-version`.
-- A release is the tag `v<version>` on `main`, exactly matching `package.json` (CI refuses a
-  mismatch). Versions are never reused or lowered once released.
-- Test builds use a pre-release suffix: `2.0.0-beta.1`, `2.0.0-beta.2`, then `2.0.0`. The updater
-  ignores pre-releases and drafts, so installed apps only move to full releases.
-- Breaking changes made before the first release (no `v*` tag yet) don't count: there is no one to
-  break.
+- Merging is releasing: when a push to `main` builds on all three systems and its version has no
+  release yet, CI publishes release `v<version>` (and creates that tag). A version raise is
+  therefore a release decision; never raise it in a change that isn't ready to ship. Versions are
+  never reused or lowered once released.
+- Test builds use a pre-release suffix: `2.0.0-beta.1`, `2.0.0-beta.2`, then `2.0.0`. They are
+  published as GitHub pre-releases, which the updater ignores, so installed apps only move to full
+  releases.
+- Breaking changes made before the first release (no `v*` release yet) don't count: there is no one
+  to break.
 - After a raise, say so in the summary to the user, with the reason ("MINOR: adds the Appearance
   setting").
