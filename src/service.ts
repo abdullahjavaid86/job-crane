@@ -8,10 +8,10 @@ import { setTimeout as sleep } from "node:timers/promises";
  * Runs the dashboard as a macOS launchd agent: it starts at login, restarts if it crashes, and
  * keeps schedules and runs going with no terminal or browser tab open.
  */
-export const SERVICE_NAME = "JobBot Node Service";
-export const SERVICE_LABEL = "com.jobbot.node-service";
+export const SERVICE_NAME = "Jobcrane Node Service";
+export const SERVICE_LABEL = "com.jobcrane.node-service";
 /** Set in the agent's environment; the dashboard renames its process to it. */
-export const PROCESS_TITLE_ENV = "JOBBOT_PROCESS_TITLE";
+export const PROCESS_TITLE_ENV = "JOBCRANE_PROCESS_TITLE";
 
 export interface ServiceSpec {
   node: string;
@@ -43,6 +43,17 @@ const defaultExec: Exec = (file, args) => {
   }
 };
 
+/**
+ * The agent's environment. Installed from the desktop app's `jobcrane` command, the service runs the
+ * app's binary, which only acts as Node with ELECTRON_RUN_AS_NODE.
+ */
+export function serviceEnv(
+  base: Record<string, string>,
+  versions: NodeJS.ProcessVersions,
+): Record<string, string> {
+  return versions.electron ? { ...base, ELECTRON_RUN_AS_NODE: "1" } : base;
+}
+
 /** True when nothing is listening on the port on 127.0.0.1. */
 export function portFree(port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -61,7 +72,7 @@ const str = (s: string) => `<string>${xml(s)}</string>`;
 /** A single-quoted sh word. */
 const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-const BUNDLE_EXECUTABLE = "jobbot-node-service";
+const BUNDLE_EXECUTABLE = "jobcrane-node-service";
 const LSREGISTER =
   "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
@@ -70,7 +81,7 @@ export const bundleExecutable = (appDir: string) =>
   path.join(appDir, "Contents", "MacOS", BUNDLE_EXECUTABLE);
 
 /**
- * The bundle exists so macOS names the background item "JobBot Node Service" (Login Items, the
+ * The bundle exists so macOS names the background item "Jobcrane Node Service" (Login Items, the
  * "background item added" notice) instead of "node". Opening the app shows the dashboard.
  */
 export function renderInfoPlist(label: string): string {
@@ -94,7 +105,7 @@ export function renderInfoPlist(label: string): string {
 /** launchd passes the dashboard arguments; opened by hand (no arguments) it opens the dashboard. */
 export function renderLauncher(spec: ServiceSpec): string {
   return `#!/bin/sh
-# ${SERVICE_NAME}: runs the job bot dashboard. Written by \`jobbot service install\`.
+# ${SERVICE_NAME}: runs the Jobcrane dashboard. Written by \`jobcrane service install\`.
 if [ "$#" -eq 0 ]; then
   exec /usr/bin/open ${shQuote(`http://127.0.0.1:${spec.port}`)}
 fi
@@ -110,7 +121,7 @@ export function renderPlist(label: string, spec: ServiceSpec, executable: string
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-  <!-- ${xml(SERVICE_NAME)}: the job bot dashboard, kept running in the background. -->
+  <!-- ${xml(SERVICE_NAME)}: the Jobcrane dashboard, kept running in the background. -->
   <dict>
     <key>Label</key>${str(label)}
     <key>AssociatedBundleIdentifiers</key>
@@ -151,7 +162,7 @@ export class LaunchdService {
     home: string;
     uid: number;
     label?: string;
-    /** Default: ~/Applications/JobBot Node Service.app */
+    /** Default: ~/Applications/Jobcrane Node Service.app */
     appDir?: string;
     exec?: Exec;
     portFree?: (port: number) => Promise<boolean>;

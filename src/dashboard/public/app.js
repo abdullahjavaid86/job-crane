@@ -1,5 +1,16 @@
 "use strict";
 
+/* ---------- desktop app ---------- */
+// Inside the Jobcrane app the window adds "JobcraneDesktop/<version> (mac|windows|linux)" to the user
+// agent; the page then follows that OS's conventions (html.desktop in app.css).
+{
+  const m = /JobcraneDesktop\/[\w.-]+ \((mac|windows|linux)\)/.exec(navigator.userAgent);
+  if (m) {
+    document.documentElement.classList.add("desktop");
+    document.documentElement.dataset.os = m[1];
+  }
+}
+
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -13,9 +24,15 @@ const safeHref = (u) => (/^https?:\/\//i.test(String(u ?? "")) ? esc(u) : "#");
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 /* ---------- password lock ---------- */
-const TOKEN_KEY = "jobbot.token";
+const TOKEN_KEY = "jobcrane.token";
 /** Protection state from /api/auth. The token lives in sessionStorage: one unlock per tab. */
-const auth = { enabled: false, policy: null, token: null, locked: false, devtoolsAllowed: false };
+const auth = {
+  enabled: false,
+  policy: null,
+  token: null,
+  locked: false,
+  devtoolsAllowed: false,
+};
 try {
   auth.token = sessionStorage.getItem(TOKEN_KEY);
 } catch {
@@ -178,7 +195,14 @@ const state = {
   viewedRunId: null,
   /** Whether this page load already sent the user to the CV upload. */
   cvPrompted: false,
-  live: { id: null, es: null, log: "", progress: "", question: null, run: null },
+  live: {
+    id: null,
+    es: null,
+    log: "",
+    progress: "",
+    question: null,
+    run: null,
+  },
 };
 
 /* ---------- live run stream (shared by every page) ---------- */
@@ -186,7 +210,14 @@ function watchRun(id) {
   const live = state.live;
   if (live.id === id && live.es) return;
   live.es?.close();
-  Object.assign(live, { id, es: null, log: "", progress: "", question: null, run: null });
+  Object.assign(live, {
+    id,
+    es: null,
+    log: "",
+    progress: "",
+    question: null,
+    run: null,
+  });
   const es = new EventSource(authedUrl(`/api/runs/${id}/events`));
   live.es = es;
   es.addEventListener("message", (m) => {
@@ -323,7 +354,7 @@ function drawFunnel(t) {
   const { ctx, w, h } = funnel;
   if (!ctx) return;
   ctx.clearRect(0, 0, w, h);
-  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = isDark();
   ctx.globalCompositeOperation = dark ? "lighter" : "source-over";
   // Fit the funnel into the space above the caption so the two never overlap.
   const room = funnel.room || h;
@@ -497,7 +528,12 @@ function readTask(form) {
         apply: on("apply"),
       };
     case "search":
-      return { command, sources, browser: on("browser"), limit: num("limit") ?? 100 };
+      return {
+        command,
+        sources,
+        browser: on("browser"),
+        limit: num("limit") ?? 100,
+      };
     case "profile":
       return { command, force: on("force") };
     case "match":
@@ -556,7 +592,7 @@ function syncBusy() {
     b.title = reason ?? "";
   }
   const running = Boolean(state.summary?.activeRun || state.summary?.lockedBy);
-  for (const b of $$("[data-signin]")) {
+  for (const b of $$("[data-signin], [data-download-browser]")) {
     b.disabled = running;
     b.title = running ? "Wait for the current run to finish." : "";
   }
@@ -729,7 +765,7 @@ function runItem(r) {
 }
 
 /* jobs */
-const JOB_QUERY_KEY = "jobbot.jobs";
+const JOB_QUERY_KEY = "jobcrane.jobs";
 const JOB_DEFAULTS = {
   view: "queued",
   q: "",
@@ -1035,7 +1071,7 @@ function renderKit() {
       <div class="sheet-head">
         <div><h2 id="sheet-title">${esc(m.title)}</h2><p class="muted">${esc(m.company)}, ${esc(m.location)}</p>
         <div class="row" style="margin-top:8px"><span class="score ${m.score >= 80 ? "hi" : ""}">${m.score}</span>${jobStatusPill(m)}</div></div>
-        <button class="quiet sheet-close" aria-label="Close job details">Close</button>
+        ${iconButton("close", "Close job details", "", "sheet-close")}
       </div>
       <section><h3>Worth bringing up</h3>${list(m.strengths)}</section>
       <section><h3>Be ready for</h3>${list(m.gaps)}</section>
@@ -1045,7 +1081,7 @@ function renderKit() {
       </section>
       <section>
         <h3>Cover letter</h3>
-        ${letter !== undefined ? `<textarea data-letter="${esc(jobId)}" aria-label="Cover letter">${esc(letter)}</textarea><div class="row"><button data-copy-letter="${esc(jobId)}">Copy letter</button><button data-write="${esc(jobId)}" data-regenerate="true">Rewrite letter</button></div>` : `<div class="row"><button data-write="${esc(jobId)}" data-regenerate="false">Write cover letter</button></div><p class="muted small">Saved and reused if the bot applies to this job later.</p>`}
+        ${letter !== undefined ? `<textarea data-letter="${esc(jobId)}" aria-label="Cover letter">${esc(letter)}</textarea><div class="row">${iconButton("copy", "Copy cover letter", `data-copy-letter="${esc(jobId)}"`)}<button data-write="${esc(jobId)}" data-regenerate="true">Rewrite letter</button></div>` : `<div class="row"><button data-write="${esc(jobId)}" data-regenerate="false">Write cover letter</button></div><p class="muted small">Saved and reused if the bot applies to this job later.</p>`}
       </section>
       ${contacts.length ? `<section><h3>Your details</h3><div class="copy-strip">${contacts.map(([l, v]) => `<button data-copy="${esc(v)}" data-what="${esc(l.toLowerCase())}" title="Copy ${esc(l.toLowerCase())}"><small>${esc(l)}</small> ${esc(v)}</button>`).join("")}</div></section>` : ""}
       <section class="notes" aria-labelledby="notes-title">
@@ -1077,13 +1113,13 @@ function noteItem(n) {
   if (editingNote === n.id)
     return `<form class="item note-item" data-note-edit="${n.id}">
       <textarea name="body" rows="3" maxlength="5000" required aria-label="Edit note">${esc(n.body)}</textarea>
-      <div class="row"><button type="submit" class="primary">Save</button><button type="button" data-note-cancel>Cancel</button></div>
+      <div class="row"><button type="submit" class="primary">Save</button>${iconButton("close", "Cancel editing", "data-note-cancel")}</div>
     </form>`;
   const edited = n.updatedAt !== n.createdAt ? ", edited" : "";
   return `<article class="item note-item">
     <p class="note-body">${esc(n.body)}</p>
     <div class="note-foot"><span class="muted small">${esc(fmtWhen(n.createdAt))}${edited}</span>
-      <span class="row"><button class="quiet" data-note-start="${n.id}">Edit</button><button class="quiet danger" data-note-delete="${n.id}">Delete</button></span></div>
+      <span class="row">${iconButton("edit", "Edit note", `data-note-start="${n.id}"`)}${iconButton("trash", "Delete note", `data-note-delete="${n.id}"`, "danger")}</span></div>
   </article>`;
 }
 
@@ -1131,7 +1167,9 @@ async function loadLetter(jobId, regenerate) {
 
 const STATUS_TOAST = { failed: "Back in the queue" };
 async function setStatus(jobId, status) {
-  await api(`/api/applications/${encodeURIComponent(jobId)}/status`, "POST", { status });
+  await api(`/api/applications/${encodeURIComponent(jobId)}/status`, "POST", {
+    status,
+  });
   toast(STATUS_TOAST[status] ?? `Marked ${STATUS_LABEL[status].toLowerCase()}`);
   if (state.kitJob?.jobId === jobId) {
     state.kitJob.applicationStatus = status;
@@ -1142,15 +1180,33 @@ async function setStatus(jobId, status) {
   refreshSummary();
 }
 
+/* ---------- icons ---------- */
+const ICON_PATHS = {
+  close: "M6 6l12 12M18 6L6 18",
+  edit: "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4",
+  trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
+  copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+  system: "M3 5h18v11H3zM8 20h8M12 16v4",
+  dark: "M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z",
+  light:
+    "M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
+};
+const icon = (name) =>
+  `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_PATHS[name]}"/></svg>`;
+/** A button that shows only an icon; `label` names it for screen readers and the tooltip. */
+const iconButton = (name, label, attrs = "", cls = "") =>
+  `<button type="button" class="icon-btn quiet ${cls}" aria-label="${esc(label)}" title="${esc(label)}" ${attrs}>${icon(name)}</button>`;
+
 /** Two-step delete: the first click arms the button, a second within 4 s confirms. */
 function confirmArmed(t) {
   if (t.classList.contains("armed")) return true;
-  const label = t.textContent;
+  // An icon button shows the words while armed, then its icon again.
+  const shown = t.innerHTML;
   t.classList.add("armed");
   t.textContent = "Confirm delete";
   setTimeout(() => {
     t.classList.remove("armed");
-    t.textContent = label;
+    t.innerHTML = shown;
   }, 4000);
   return false;
 }
@@ -1207,7 +1263,12 @@ async function renderRunHistory(data) {
     pages > 1
       ? pager(
           "runs",
-          { page: state.runsPage, pages, total: data.total, pageSize: RUNS_PAGE_SIZE },
+          {
+            page: state.runsPage,
+            pages,
+            total: data.total,
+            pageSize: RUNS_PAGE_SIZE,
+          },
           null,
         )
       : "";
@@ -1339,8 +1400,8 @@ function scheduleItem(s) {
     </div>
     <div class="row">
       <button data-start data-fire="${s.id}">Run now</button>
-      <button data-edit="${s.id}">Edit</button>
-      <button class="danger" data-delete="${s.id}">Delete</button>
+      ${iconButton("edit", `Edit ${s.name}`, `data-edit="${s.id}"`)}
+      ${iconButton("trash", `Delete ${s.name}`, `data-delete="${s.id}"`, "danger")}
     </div>
   </article>`;
 }
@@ -1365,7 +1426,7 @@ function openScheduleForm(s) {
     ${commandPicker(task.command)}
     <div class="stack" id="task-fields">${taskFields(task)}</div>
     <label class="check"><input type="checkbox" name="enabled" ${s?.enabled === false ? "" : "checked"}><span>On</span></label>
-    <div class="row"><button class="primary" type="submit">${s ? "Save schedule" : "Create schedule"}</button><button type="button" class="quiet" id="cancel-schedule">Cancel</button></div>`;
+    <div class="row"><button class="primary" type="submit">${s ? "Save schedule" : "Create schedule"}</button>${iconButton("close", "Cancel editing", 'id="cancel-schedule"')}</div>`;
   previewCron();
   $("input[name=name]", f).focus();
 }
@@ -1379,7 +1440,10 @@ function previewCron() {
     const out = $("#cron-preview");
     const cron = f.elements.cron.value;
     try {
-      const r = await api("/api/cron/check", "POST", { cron, timezone: f.elements.timezone.value });
+      const r = await api("/api/cron/check", "POST", {
+        cron,
+        timezone: f.elements.timezone.value,
+      });
       out.innerHTML = r.ok
         ? `<p class="small"><b>${esc(describeCron(cron))}.</b> Next runs:</p><ul class="next-runs">${r.next.map((d) => `<li>${esc(fmtWhen(d))}</li>`).join("")}</ul>`
         : `<p class="cron-error">That schedule does not work: ${esc(r.error)}</p>`;
@@ -1395,15 +1459,12 @@ const chips = (name, all, chosen) =>
   `<div class="chips">${all.map((v) => `<label class="chip"><input type="checkbox" name="${name}" value="${v}" ${chosen.includes(v) ? "checked" : ""}><span>${human(v)}</span></label>`).join("")}</div>`;
 
 /** Same on both sub-pages, so the section links do not move when switching. */
-const SETTINGS_HEAD = `<header class="page-head"><div><h1>Settings</h1><p>Your CV, how runs work, what to look for, and who can open this dashboard.</p></div></header>`;
+const SETTINGS_HEAD = `<header class="page-head"><div><h1>Settings</h1><p>Your CV, how runs work, where to search, your keys, and who can open this dashboard.</p></div></header>`;
 
-/** Settings has two sub-pages: everyday settings, and the password and lock options. */
+/** Settings sub-pages: everyday settings, job sites, API keys, and the password and lock options. */
+const SETTINGS_SECTIONS = ["security", "sites", "keys"];
 const settingsSection = () =>
-  location.hash.startsWith("#/settings/security")
-    ? "security"
-    : location.hash.startsWith("#/settings/sites")
-      ? "sites"
-      : "general";
+  SETTINGS_SECTIONS.find((k) => location.hash.startsWith(`#/settings/${k}`)) ?? "general";
 
 function settingsNav(section) {
   const link = (key, href, label, tag = "") =>
@@ -1411,6 +1472,7 @@ function settingsNav(section) {
   return `<nav class="subnav" aria-label="Settings sections">
     ${link("general", "#/settings", "General")}
     ${link("sites", "#/settings/sites", "Job sites")}
+    ${link("keys", "#/settings/keys", "API keys")}
     ${link("security", "#/settings/security", "Password and security", `<span class="subnav-tag ${auth.enabled ? "on" : ""}">${auth.enabled ? "On" : "Off"}</span>`)}
   </nav>`;
 }
@@ -1425,6 +1487,11 @@ async function viewSettings(view) {
     view.innerHTML = `${SETTINGS_HEAD}${settingsNav(section)}${sitesPage(keys, logins.sites)}`;
     return;
   }
+  if (section === "keys") {
+    const [keys, llm] = await Promise.all([api("/api/sources/settings"), api("/api/llm/settings")]);
+    view.innerHTML = `${SETTINGS_HEAD}${settingsNav(section)}${keysPage(keys, llm)}`;
+    return;
+  }
   if (section === "security") {
     view.innerHTML = `
     ${SETTINGS_HEAD}
@@ -1432,10 +1499,12 @@ async function viewSettings(view) {
     ${securityPanel()}`;
     return;
   }
-  const [settings, criteria, cv] = await Promise.all([
+  const [settings, criteria, cv, browser, authState] = await Promise.all([
     api("/api/settings"),
     api("/api/criteria"),
     api("/api/cv"),
+    api("/api/browser"),
+    api("/api/auth"),
   ]);
   const types = ["full_time", "part_time", "contract", "freelance", "internship"];
   const modes = ["remote", "hybrid", "onsite"];
@@ -1451,8 +1520,9 @@ async function viewSettings(view) {
         <label class="field"><span>Model</span><input type="text" name="model" value="${esc(settings.model)}" placeholder="Provider default"></label>
       </div>
       <label class="check"><input type="checkbox" name="tailorCv" ${settings.tailorCv ? "checked" : ""}><span>Upload a CV tailored to each job<small>Off: the bot uploads your original cv.pdf.</small></span></label>
-      <label class="check"><input type="checkbox" name="notify" ${settings.notify ? "checked" : ""}><span>Notify me when a run is waiting for an answer<small>A macOS notification for logins, CAPTCHAs, and "submit this application?", so you know even with this tab closed.</small></span></label>
+      <label class="check"><input type="checkbox" name="notify" ${settings.notify ? "checked" : ""}><span>Notify me when a run is waiting for an answer<small>A system notification for logins, CAPTCHAs, and "submit this application?", so you know even with this window closed. From a terminal, only macOS shows one.</small></span></label>
       <label class="check"><input type="checkbox" name="headless" ${settings.headless ? "checked" : ""}><span>Hide the browser window<small>Runs can't stop for logins or your review when the window is hidden.</small></span></label>
+      ${browserStatus(browser)}
       <div class="row"><button class="primary" type="submit">Save run settings</button></div>
     </form>
     <form class="panel stack" id="criteria-form">
@@ -1473,10 +1543,12 @@ async function viewSettings(view) {
       <label class="field"><span>Anything else</span><textarea name="extraInstructions" rows="3">${esc(criteria.extraInstructions)}</textarea></label>
       <div class="row"><button class="primary" type="submit">Save search settings</button></div>
     </form>
-  </div>`;
+  </div>
+${appearancePanel(authState.appearance)}
+${aboutPanel(state.meta?.version)}`;
 }
 
-const USERNAME_FIELD = `<input type="text" name="username" autocomplete="username" value="jobbot" hidden>`;
+const USERNAME_FIELD = `<input type="text" name="username" autocomplete="username" value="jobcrane" hidden>`;
 const passwordField = (name, label, autocomplete) =>
   `<label class="field"><span>${label}</span><input type="password" name="${name}" autocomplete="${autocomplete}" required minlength="${name === "current" ? 1 : 8}" maxlength="200"></label>`;
 
@@ -1484,11 +1556,11 @@ function securityPanel() {
   if (!auth.enabled)
     return `<section class="panel stack security" id="security">
     <h2>Password and lock</h2>
-    <p class="muted">Off. Anyone using this computer can open the dashboard. A password locks the dashboard only; the files in data/ and the jobbot terminal commands stay open to anyone signed in to this Mac.</p>
+    <p class="muted">Off. Anyone using this computer can open the dashboard. A password locks the dashboard only; the files in data/ and the jobcrane terminal commands stay open to anyone signed in to this Mac.</p>
     <form class="stack" id="password-set" data-auth="set">
       ${USERNAME_FIELD}
       <div class="fields">${passwordField("next", "New password", "new-password")}${passwordField("repeat", "Repeat it", "new-password")}</div>
-      <small class="muted">At least 8 characters. Forgot it later? Run <code>pnpm jobbot password reset</code>.</small>
+      <small class="muted">At least 8 characters. Forgot it later? Run <code>pnpm jobcrane password reset</code>.</small>
       <div class="row"><button class="primary" type="submit">Turn on password</button></div>
     </form>
   </section>`;
@@ -1522,9 +1594,47 @@ function securityPanel() {
   </section>`;
 }
 
+/** System follows the computer (no attribute); Dark and Light override it. */
+function applyAppearance(value) {
+  const root = document.documentElement;
+  if (value === "dark" || value === "light") root.dataset.theme = value;
+  else delete root.dataset.theme;
+}
+
+const isDark = () =>
+  document.documentElement.dataset.theme
+    ? document.documentElement.dataset.theme === "dark"
+    : matchMedia("(prefers-color-scheme: dark)").matches;
+
+const APPEARANCES = [
+  ["system", "System"],
+  ["dark", "Dark"],
+  ["light", "Light"],
+];
+
+function appearancePanel(chosen) {
+  return `<section class="panel appearance-panel" id="appearance">
+    <h2>Appearance</h2>
+    <small class="muted">System follows your computer's light or dark setting.</small>
+    <fieldset><legend class="visually-hidden">Colours</legend><div class="switch3">${APPEARANCES.map(([value, label]) => `<label><input type="radio" name="appearance" value="${value}" data-appearance ${value === chosen ? "checked" : ""}>${icon(value)}<span>${label}</span></label>`).join("")}</div></fieldset>
+  </section>`;
+}
+
+const WEBSITE_URL = "https://jobcrane.cranedev.io";
+const COMPANY_URL = "https://cranedev.io";
+
+function aboutPanel(version) {
+  return `<section class="panel about-panel" id="about">
+    <h2>About</h2>
+    <p class="muted">Jobcrane${version ? ` ${esc(version)}` : ""}, an open source project by <a href="${COMPANY_URL}" target="_blank" rel="noopener">Cranedev.io</a>.</p>
+    <a class="btn" href="${WEBSITE_URL}" target="_blank" rel="noopener">Visit jobcrane.cranedev.io</a>
+  </section>`;
+}
+
 /* ---------- lock screen, confirm dialog, timers ---------- */
 async function loadAuth() {
   const a = await api("/api/auth");
+  applyAppearance(a.appearance);
   auth.enabled = a.enabled;
   auth.policy = a.policy;
   auth.devtoolsAllowed = a.devtoolsAllowed;
@@ -1667,7 +1777,9 @@ function settleConfirm(ok) {
 
 async function confirmPassword(form) {
   try {
-    await api("/api/auth/confirm", "POST", { password: form.elements.password.value });
+    await api("/api/auth/confirm", "POST", {
+      password: form.elements.password.value,
+    });
   } catch (err) {
     const p = $(".lock-error", form);
     p.textContent = err.message;
@@ -1759,14 +1871,22 @@ function renderCvBanner() {
 /** Tells the user the CV is needed and takes them to the upload panel. */
 function cvRequired() {
   toast("Upload your CV to get started.");
-  if (location.hash === "#/settings/cv") focusCvPanel();
+  if (location.hash === "#/settings/cv") focusCvPanel(true);
   else location.hash = "#/settings/cv";
 }
 
-function focusCvPanel() {
+/**
+ * Scrolls to the CV upload. Animated only on the page already shown: an animation still running
+ * would carry on into the next page and undo its scroll to the top.
+ */
+function focusCvPanel(animate = false) {
   const panel = $("#cv");
   if (!panel) return;
-  panel.scrollIntoView({ block: "start", behavior: reducedMotion.matches ? "auto" : "smooth" });
+  const smooth = animate && !reducedMotion.matches;
+  panel.scrollIntoView({
+    block: "start",
+    behavior: smooth ? "smooth" : "auto",
+  });
   $("input[type=file]", panel)?.focus({ preventScroll: true });
 }
 
@@ -1796,6 +1916,16 @@ async function uploadCv(form) {
   toast("CV uploaded. The next run reads it.");
   $("#cv").outerHTML = cvPanel(cv, true);
   await refreshSummary();
+}
+
+/** Which browser runs use; without Chrome or Edge, a button downloads Chromium (about 600 MB on disk). */
+function browserStatus(b) {
+  if (b.choice !== "none")
+    return `<p class="browser-status muted small">Browser: <b>${esc(b.name)}</b></p>`;
+  return `<div class="browser-status row">
+    <p class="muted small">Browser: <b class="site-off">None</b>. Searching some sites, signing in, and applying need Google Chrome, Microsoft Edge, or a downloaded Chromium (about 600 MB).</p>
+    <button type="button" data-download-browser>Download browser</button>
+  </div>`;
 }
 
 /* ---------- job sites ---------- */
@@ -1829,7 +1959,7 @@ function secretField(name, label, secret, help) {
     <label for="f-${name}"><span>${label}</span></label>
     <div class="row">
       <input id="f-${name}" type="password" name="${name}" autocomplete="off" spellcheck="false" placeholder="${saved ? `${saved}. Type to replace` : "Paste the key"}">
-      ${secret.set ? `<button type="button" class="quiet" data-clear-secret="${name}">Remove</button>` : ""}
+      ${secret.set ? iconButton("trash", "Remove this key", `data-clear-secret="${name}"`, "danger") : ""}
     </div>
     ${help ? `<small>${help}</small>` : ""}
   </div>`;
@@ -1871,9 +2001,33 @@ function sitesPage(keys, logins) {
     <ul class="site-list">${logins.map(loginRow).join("")}</ul>
     <p class="busy-note muted small" hidden></p>
   </section>
+  <p class="sites muted small">Adzuna, Jooble and Findwork keys are under <a href="#/settings/keys">Settings → API keys</a>.</p>
+  <form class="panel stack sites" id="boards-form">
+    <h2>Company career boards</h2>
+    <p class="muted">Companies whose job boards to watch. Use the name from the board's address, or paste the address. Separate with commas or new lines.</p>
+    <div class="fields boards">
+      ${BOARDS.map(
+        ([k, label, example]) =>
+          `<label class="field"><span>${label}</span><textarea name="${k}" rows="3" spellcheck="false" placeholder="e.g. ${example
+            .replace(/<\/?b>/g, "")
+            .split("/")
+            .pop()}">${esc(keys[k].join(", "))}</textarea><small>${example}</small></label>`,
+      ).join("")}
+    </div>
+    <div class="row"><button class="primary" type="submit">Save companies</button></div>
+  </form>`;
+}
+
+function keysPage(keys, llm) {
+  return `
   <form class="panel stack sites" id="keys-form">
+    <h2>AI model</h2>
+    <p class="muted">Keys are kept in the bot's database on this computer and never shown again here. Empty fields keep the saved key.</p>
+    <div class="fields">
+      ${secretField("llm.anthropicApiKey", "Anthropic API key", llm.anthropicApiKey, "From console.anthropic.com. A key in the terminal's environment or .env is used instead when set.")}
+    </div>
     <h2>Job search APIs</h2>
-    <p class="muted">Free keys from each provider. They are kept in the bot's database on this computer and never shown again here.</p>
+    <p class="muted">Free keys from each provider.</p>
     <h3>Adzuna</h3>
     <div class="fields">
       <label class="field"><span>App ID</span><input type="text" name="adzuna.appId" value="${esc(keys.adzuna.appId)}" autocomplete="off" spellcheck="false"></label>
@@ -1891,20 +2045,6 @@ function sitesPage(keys, logins) {
       ${secretField("findwork.token", "API token", keys.findwork.token, "From your account at findwork.dev/developers.")}
     </div>
     <div class="row"><button class="primary" type="submit">Save keys</button></div>
-  </form>
-  <form class="panel stack sites" id="boards-form">
-    <h2>Company career boards</h2>
-    <p class="muted">Companies whose job boards to watch. Use the name from the board's address, or paste the address. Separate with commas or new lines.</p>
-    <div class="fields boards">
-      ${BOARDS.map(
-        ([k, label, example]) =>
-          `<label class="field"><span>${label}</span><textarea name="${k}" rows="3" spellcheck="false" placeholder="e.g. ${example
-            .replace(/<\/?b>/g, "")
-            .split("/")
-            .pop()}">${esc(keys[k].join(", "))}</textarea><small>${example}</small></label>`,
-      ).join("")}
-    </div>
-    <div class="row"><button class="primary" type="submit">Save companies</button></div>
   </form>`;
 }
 
@@ -1936,6 +2076,10 @@ async function saveKeys(f) {
     if (val(name)) patch[site][field] = val(name);
   }
   await api("/api/sources/settings", "PUT", patch);
+  if (val("llm.anthropicApiKey"))
+    await api("/api/llm/settings", "PUT", {
+      anthropicApiKey: val("llm.anthropicApiKey"),
+    });
   state.meta = null;
   toast("Keys saved");
   await route();
@@ -1951,7 +2095,8 @@ async function saveBoards(f) {
 
 async function clearSecret(name) {
   const [site, field] = name.split(".");
-  await api("/api/sources/settings", "PUT", { [site]: { [field]: null } });
+  if (site === "llm") await api("/api/llm/settings", "PUT", { [field]: null });
+  else await api("/api/sources/settings", "PUT", { [site]: { [field]: null } });
   state.meta = null;
   toast("Key removed");
   await route();
@@ -1966,6 +2111,9 @@ const VIEWS = {
   settings: viewSettings,
 };
 
+/** The address last shown, so a new page starts at its top while a refresh keeps its place. */
+let shownHash = null;
+
 async function route() {
   if (auth.locked) return;
   const name = VIEWS[current()] ? current() : "overview";
@@ -1978,7 +2126,10 @@ async function route() {
   if (name !== "schedules") editing = null;
   const view = $("#view");
   try {
-    if (!state.meta) state.meta = await api("/api/meta");
+    if (!state.meta) {
+      state.meta = await api("/api/meta");
+      if (state.meta.version) $("#app-version").textContent = `v${state.meta.version}`;
+    }
     await VIEWS[name](view);
   } catch (err) {
     if (auth.locked) return;
@@ -1991,8 +2142,12 @@ async function route() {
   renderAskBanner();
   renderCvBanner();
   syncBusy();
+  if (location.hash !== shownHash) {
+    shownHash = location.hash;
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
   if (location.hash === "#/settings/cv") focusCvPanel();
-  document.title = `${name[0].toUpperCase()}${name.slice(1)} | Job bot`;
+  document.title = `${name[0].toUpperCase()}${name.slice(1)} | Jobcrane`;
 }
 
 /* ---------- events ---------- */
@@ -2003,6 +2158,7 @@ document.addEventListener("click", async (e) => {
 
   if (t.id === "lock-now") return lockNow();
   if (d.signin) return startRun({ command: "login", site: d.signin }, true);
+  if ("downloadBrowser" in d) return startRun({ command: "browser_install" }, false);
   if (d.clearSecret) {
     t.disabled = true;
     return clearSecret(d.clearSecret).catch((err) => {
@@ -2078,7 +2234,10 @@ document.addEventListener("click", async (e) => {
   if (d.sort) {
     const same = state.jobs.sort === d.sort;
     const flipped = state.jobs.dir === "asc" ? "desc" : "asc";
-    return setJobQuery({ sort: d.sort, dir: same ? flipped : defaultDir(d.sort) });
+    return setJobQuery({
+      sort: d.sort,
+      dir: same ? flipped : defaultDir(d.sort),
+    });
   }
   if (t.id === "job-dir") return setJobQuery({ dir: state.jobs.dir === "asc" ? "desc" : "asc" });
   if (d.clearFilters !== undefined) {
@@ -2154,6 +2313,17 @@ document.addEventListener("click", async (e) => {
 
 document.addEventListener("change", async (e) => {
   const t = e.target;
+  if ("appearance" in t.dataset) {
+    const before = document.documentElement.dataset.theme ?? "system";
+    applyAppearance(t.value);
+    try {
+      await api("/api/appearance", "PUT", { appearance: t.value });
+    } catch (err) {
+      applyAppearance(before);
+      toast(err.message);
+    }
+    return;
+  }
   if (t.id === "job-source") return setJobQuery({ source: t.value });
   if (t.id === "job-status") return setJobQuery({ status: t.value });
   if (t.id === "job-sort") return setJobQuery({ sort: t.value, dir: defaultDir(t.value) });
@@ -2317,7 +2487,10 @@ document.addEventListener("keydown", (e) => {
 $("#sheet-backdrop").addEventListener("click", closeKit);
 
 for (const type of ["pointerdown", "keydown", "wheel", "touchstart"])
-  document.addEventListener(type, noteActivity, { passive: true, capture: true });
+  document.addEventListener(type, noteActivity, {
+    passive: true,
+    capture: true,
+  });
 window.addEventListener("blur", armBlurLock);
 window.addEventListener("focus", () => clearTimeout(blurTimer));
 document.addEventListener("visibilitychange", () => {

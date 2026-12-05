@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 export const ASK_PREFIX = "@@ask ";
 
 /** Set by the dashboard when it launches a run whose questions it will answer. */
-const viaDashboard = () => process.env.JOBBOT_IPC === "1";
+const viaDashboard = () => process.env.JOBCRANE_IPC === "1";
 
 /** Whether anyone can answer a question: a terminal, or the dashboard that launched this run. */
 export function canAsk(): boolean {

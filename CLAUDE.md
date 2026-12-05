@@ -1,5 +1,6 @@
 @AGENTS.md
 @docs/memory.md
+@docs/versioning.md
 
 # Claude Code specifics
 

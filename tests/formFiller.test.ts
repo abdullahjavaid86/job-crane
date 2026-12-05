@@ -39,7 +39,7 @@ let dir: string;
 beforeAll(async () => {
   browser = await chromium.launch();
   page = await browser.newPage();
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobbot-form-"));
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-form-"));
   fs.writeFileSync(path.join(dir, "cv.pdf"), "%PDF-1.4 fake");
   await page.setContent(HTML);
 });

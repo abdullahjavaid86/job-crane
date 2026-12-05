@@ -70,7 +70,7 @@ describe("ControlStore source settings and sign-ins", () => {
   let dir: string;
   let store: ControlStore;
   beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobbot-sources-"));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-sources-"));
     store = new ControlStore(dir);
   });
   afterEach(() => {
@@ -86,7 +86,7 @@ describe("ControlStore source settings and sign-ins", () => {
   });
 
   it("reads damaged source settings as the defaults", () => {
-    const db = new DatabaseSync(path.join(dir, "jobbot.sqlite"));
+    const db = new DatabaseSync(path.join(dir, "jobcrane.sqlite"));
     db.prepare("INSERT INTO settings (key, value) VALUES ('sources', '{oops')").run();
     db.close();
     expect(store.getSourceSettings()).toEqual(defaults);

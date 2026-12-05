@@ -1,15 +1,22 @@
 #!/usr/bin/env node
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import os from "node:os";
 import process from "node:process";
 import { Command } from "commander";
 import { closeBrowser, newPage } from "./browser.ts";
+import { runForwardingSignals } from "./browserInstall.ts";
+import { currentBrowser, describeBrowser } from "./browserChoice.ts";
 import { DEFAULT_MODEL, loadConfig, loadDotenv, parseProvider } from "./config.ts";
 import { log } from "./log.ts";
 import { LOGIN_SITES, signIn } from "./login.ts";
+import { appHome } from "./paths.ts";
+import { applyStoredKey, forgetInheritedKey } from "./llm/keySetting.ts";
 import { ask, canAsk } from "./prompt.ts";
 import { LoginSite } from "./sources/settings.ts";
+import { liveInstance, removeInstance, writeInstance } from "./dashboard/instance.ts";
 import { startDashboard } from "./dashboard/server.ts";
 import { ensureCoverLetter } from "./apply/coverLetter.ts";
 import { ensureTailoredCv } from "./cv/tailor.ts";
@@ -29,8 +36,9 @@ import { acquireLock } from "./runner/lock.ts";
 import { RunManager } from "./runner/runs.ts";
 import { Scheduler } from "./runner/scheduler.ts";
 import type { RunSettings } from "./runner/tasks.ts";
-import { macNotify, waitingNotice } from "./notify.ts";
-import { LaunchdService, PROCESS_TITLE_ENV, SERVICE_NAME } from "./service.ts";
+import { hostPort, stopSignal } from "./host.ts";
+import { notifyWaiting, waitingNotice } from "./notify.ts";
+import { LaunchdService, PROCESS_TITLE_ENV, SERVICE_NAME, serviceEnv } from "./service.ts";
 import { ControlStore } from "./store/control.ts";
 import { StateStore } from "./store/state.ts";
 import { createLLM } from "./llm/index.ts";
@@ -58,16 +66,24 @@ function tailorCvDefault(dataDir: string, flag: boolean | undefined): boolean {
 function launchd(): LaunchdService {
   if (process.platform !== "darwin")
     throw new Error(
-      "`jobbot service` uses launchd and only works on macOS. Elsewhere, run `jobbot dashboard` under your own service manager (systemd, pm2, …).",
+      "`jobcrane service` uses launchd and only works on macOS. Elsewhere, run `jobcrane dashboard` under your own service manager (systemd, pm2, …).",
     );
   return new LaunchdService({ home: os.homedir(), uid: process.getuid?.() ?? 0 });
 }
 
 async function main(): Promise<void> {
-  loadDotenv(path.resolve(process.cwd(), ".env"));
+  // Order: the shell, then this home's .env, then the key saved in Settings.
+  forgetInheritedKey(process.env);
+  loadDotenv(path.resolve(appHome(), ".env"));
   const config = loadConfig();
+  // Only when there is data: printing help must not create a database in the current folder.
+  if (fs.existsSync(path.join(config.dataDir, "jobcrane.sqlite"))) {
+    const keys = new ControlStore(config.dataDir);
+    applyStoredKey(process.env, keys);
+    keys.close();
+  }
   const program = new Command()
-    .name("jobbot")
+    .name("jobcrane")
     .description(
       "Reads your CV + instructions.txt, finds remote jobs, scores them with Claude, and applies.",
     )
@@ -98,7 +114,7 @@ async function main(): Promise<void> {
       }>();
       config.headless = o.headless || config.headless;
       config.provider = o.provider;
-      config.model = o.model ?? process.env.JOBBOT_MODEL ?? DEFAULT_MODEL[o.provider];
+      config.model = o.model ?? process.env.JOBCRANE_MODEL ?? DEFAULT_MODEL[o.provider];
       config.ollamaHost = o.ollamaHost;
     });
 
@@ -116,7 +132,7 @@ async function main(): Promise<void> {
 
   program
     .command("search")
-    .description("Fetch jobs from the portals into data/jobbot.sqlite")
+    .description("Fetch jobs from the portals into data/jobcrane.sqlite")
     .option("-s, --sources <list>", "comma-separated sources (default: all)", splitList)
     .option("--browser", "also run browser-based sources (indeed, toptal)", false)
     .option("--limit <n>", "max jobs per source", (v) => Number.parseInt(v, 10), 100)
@@ -235,6 +251,11 @@ async function main(): Promise<void> {
       // Under launchd, show up as the service's name in Activity Monitor and ps, not "node".
       const title = process.env[PROCESS_TITLE_ENV];
       if (title) process.title = title;
+      const running = await liveInstance(config.dataDir);
+      if (running !== null)
+        throw new Error(
+          `A dashboard is already running for this data at http://127.0.0.1:${running}. Two would run every schedule twice.`,
+        );
       const store = new StateStore(config.dataDir);
       const control = new ControlStore(config.dataDir);
       const orphaned = control.failOrphanedRuns();
@@ -243,16 +264,19 @@ async function main(): Promise<void> {
       let port = o.port;
       const runs = new RunManager({
         control,
-        cwd: process.cwd(),
+        cwd: appHome(),
         dataDir: config.dataDir,
         // With the tab closed (or the dashboard running as a service) nobody sees the question.
         onQuestion: (run, question) => {
-          if (process.platform !== "darwin" || !control.getSettings().notify) return;
-          macNotify(waitingNotice(run.id, port, question, control.getAuth() !== null));
+          if (!control.getSettings().notify) return;
+          notifyWaiting(waitingNotice(run.id, port, question, control.getAuth() !== null), {
+            port: hostPort(),
+            platform: process.platform,
+          });
         },
       });
       const scheduler = new Scheduler(control, runs, () =>
-        findCv(process.cwd()) ? null : "no CV uploaded",
+        findCv(appHome()) ? null : "no CV uploaded",
       );
       scheduler.reload();
       // Letters and CVs written from the dashboard use the provider and model from its settings.
@@ -265,14 +289,16 @@ async function main(): Promise<void> {
         if (!saved) throw new Error("No profile yet; run “Read CV” first.");
         return saved;
       };
+      const instanceId = randomUUID();
       const server = await startDashboard({
+        instanceId,
         store,
         control,
         runs,
         scheduler,
         dataDir: config.dataDir,
-        cvDir: process.cwd(),
-        allowDevtools: process.env.JOBBOT_ALLOW_DEVTOOLS === "true",
+        cvDir: appHome(),
+        allowDevtools: process.env.JOBCRANE_ALLOW_DEVTOOLS === "true",
         minScore: () => loadCriteria(config.dataDir).minMatchScore,
         profile: () => loadProfile(config.dataDir)?.profile ?? null,
         coverLetter: async (job, regenerate) => {
@@ -290,7 +316,7 @@ async function main(): Promise<void> {
         },
         tailoredCv: async (job, regenerate) => {
           needProfile();
-          const cvPath = findCv(process.cwd());
+          const cvPath = findCv(appHome());
           if (!cvPath) throw new Error("No CV found. Put your CV at ./cv.pdf or ./resume.pdf");
           const { llm, model } = llmFor(control.getSettings());
           const verdict = store.getMatch(job.id);
@@ -307,24 +333,47 @@ async function main(): Promise<void> {
         port: o.port,
       });
       port = server.port;
+      writeInstance(config.dataDir, { pid: process.pid, port, id: instanceId });
+      const host = hostPort();
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node IPC, not a window
+      host?.postMessage({ type: "ready", port });
       log.info(
         `dashboard: http://127.0.0.1:${server.port}  (schedules run while this process is up; Ctrl+C stops it)`,
       );
-      // Ctrl+C in a terminal, SIGTERM from launchd (`jobbot service uninstall`) or `kill`.
-      const signal = await new Promise<string>((resolve) => {
-        process.once("SIGINT", () => resolve("SIGINT"));
-        process.once("SIGTERM", () => resolve("SIGTERM"));
-      });
+      // The desktop app asks with a message: on Windows its kill() is not a catchable signal.
+      const signal = await stopSignal(process, host);
       log.info(`dashboard: ${signal}, stopping`);
       scheduler.stopAll();
       const active = runs.activeRun();
       if (active) {
-        runs.stop(active.id);
+        // Quitting the app gives a run 5 s, well inside the app's own 15 s limit.
+        runs.stop(active.id, host ? 5000 : undefined);
         await runs.wait(active.id);
       }
       server.close();
+      removeInstance(config.dataDir, process.pid);
       store.close();
       control.close();
+      // The app's IPC channel keeps the event loop alive; leave once everything is closed.
+      if (host) process.exit(0);
+    });
+
+  program
+    .command("browser")
+    .description("The browser the bot uses for searching, signing in, and applying")
+    .command("install")
+    .description("Download Playwright's Chromium, for computers without Chrome or Edge")
+    .action(async () => {
+      const cli = path.join(
+        path.dirname(createRequire(import.meta.url).resolve("playwright/package.json")),
+        "cli.js",
+      );
+      // process.execPath is Electron's binary inside the desktop app, which this env makes Node.
+      const code = await runForwardingSignals(process.execPath, [cli, "install", "chromium"], {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      });
+      if (code !== 0) throw new Error(`Downloading the browser failed (exit code ${code}).`);
+      console.log(`Browser ready: ${describeBrowser(currentBrowser())}`);
     });
 
   program
@@ -386,24 +435,30 @@ async function main(): Promise<void> {
     .action(async (o: { port: number }) => {
       await launchd().install({
         node: process.execPath,
-        cli: path.join(import.meta.dirname, "cli.ts"),
-        cwd: process.cwd(),
+        cli: import.meta.filename,
+        cwd: appHome(),
         port: o.port,
         logFile,
         // PATH for the browser and child runs. Secrets stay in .env, which the service reads.
-        env: {
-          PATH: process.env.PATH ?? "/usr/bin:/bin",
-          ...(process.env.JOBBOT_DATA_DIR ? { JOBBOT_DATA_DIR: config.dataDir } : {}),
-        },
+        env: serviceEnv(
+          {
+            PATH: process.env.PATH ?? "/usr/bin:/bin",
+            JOBCRANE_HOME: appHome(),
+            ...(process.env.JOBCRANE_DATA_DIR ? { JOBCRANE_DATA_DIR: config.dataDir } : {}),
+          },
+          process.versions,
+        ),
       });
       log.info(`${SERVICE_NAME}: running in the background at http://127.0.0.1:${o.port}`);
       log.info(`${SERVICE_NAME}: logs in ${logFile}`);
-      const dotenv = path.resolve(process.cwd(), ".env");
+      const dotenv = path.resolve(appHome(), ".env");
       const inDotenv =
         fs.existsSync(dotenv) && /^\s*ANTHROPIC_API_KEY\s*=/m.test(fs.readFileSync(dotenv, "utf8"));
-      if (process.env.ANTHROPIC_API_KEY && !inDotenv)
+      // A key saved in Settings lives in the database, which the service reads.
+      const fromShell = process.env.JOBCRANE_KEY_FROM_SETTINGS !== "1";
+      if (process.env.ANTHROPIC_API_KEY && fromShell && !inDotenv)
         log.warn(
-          `${SERVICE_NAME}: ANTHROPIC_API_KEY comes from your shell, which the service cannot see. Put it in .env.`,
+          `${SERVICE_NAME}: ANTHROPIC_API_KEY comes from your shell, which the service cannot see. Put it in .env or Settings → API keys.`,
         );
     });
   service

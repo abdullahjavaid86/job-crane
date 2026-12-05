@@ -123,7 +123,7 @@ describe("CV files", () => {
   let dir: string;
   let cvPath: string;
   beforeAll(async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobbot-cv-"));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-cv-"));
     cvPath = path.join(dir, "cv.pdf");
     await renderCvPdf(BASE, cvPath);
   });

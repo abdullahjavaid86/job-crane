@@ -3,8 +3,13 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { StoredAuth } from "../dashboard/auth.ts";
+import { LlmSettings } from "../llm/keySetting.ts";
 import { Logins, SourceSettings, type LoginSite, type LoginStatus } from "../sources/settings.ts";
-import { RunSettings, TaskSpec } from "../runner/tasks.ts";
+import { isSetupTask, RunSettings, TaskSpec } from "../runner/tasks.ts";
+
+/** The dashboard's colours: the computer's setting, or always dark or light. */
+export const Appearance = z.enum(["system", "dark", "light"]);
+export type Appearance = z.infer<typeof Appearance>;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -41,10 +46,10 @@ export const ScheduleInput = z.object({
   timezone: z.string().trim().max(60).default(""),
   // Checked, not narrowed: stored schedules still read back as any TaskSpec.
   task: TaskSpec.superRefine((t, ctx) => {
-    if (t.command === "login")
+    if (isSetupTask(t.command))
       ctx.addIssue({
         code: "custom",
-        message: "signing in needs you there, so it cannot be scheduled",
+        message: "setup tasks (signing in, downloading the browser) cannot be scheduled",
       });
   }),
   enabled: z.boolean().default(true),
@@ -106,7 +111,7 @@ export class ControlStore {
 
   constructor(dataDir: string) {
     fs.mkdirSync(dataDir, { recursive: true });
-    this.db = new DatabaseSync(path.join(dataDir, "jobbot.sqlite"));
+    this.db = new DatabaseSync(path.join(dataDir, "jobcrane.sqlite"));
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
     this.db.exec(SCHEMA);
   }
@@ -195,7 +200,26 @@ export class ControlStore {
     this.writeJson("sources", SourceSettings.parse(value));
   }
 
-  /** The last sign-in check per site, written by `jobbot login`. */
+  /** Keys for the LLM providers, from Settings → API keys. */
+  getLlmSettings(): LlmSettings {
+    const parsed = LlmSettings.safeParse(this.readJson("llm") ?? {});
+    return parsed.success ? parsed.data : LlmSettings.parse({});
+  }
+
+  setLlmSettings(value: LlmSettings): void {
+    this.writeJson("llm", LlmSettings.parse(value));
+  }
+
+  getAppearance(): Appearance {
+    const parsed = Appearance.safeParse(this.readJson("appearance"));
+    return parsed.success ? parsed.data : "system";
+  }
+
+  setAppearance(value: Appearance): void {
+    this.writeJson("appearance", Appearance.parse(value));
+  }
+
+  /** The last sign-in check per site, written by `jobcrane login`. */
   getLogins(): Logins {
     const parsed = Logins.safeParse(this.readJson("logins") ?? {});
     return parsed.success ? parsed.data : {};

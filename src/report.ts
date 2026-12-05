@@ -2,7 +2,7 @@ import { MatchQuery, type StateStore } from "./store/state.ts";
 
 export function renderReport(store: StateStore, minScore: number): string {
   const lines: string[] = [];
-  lines.push("# Job bot report", "");
+  lines.push("# Jobcrane report", "");
   lines.push(
     `Jobs seen: ${store.countJobs()}  |  prefiltered out: ${store.countRejected()}  |  matched: ${store.countMatches()}  |  queued to apply (score ≥ ${minScore}): ${store.pendingApplications(minScore).length}  |  applications: ${store.countApplications()}`,
   );

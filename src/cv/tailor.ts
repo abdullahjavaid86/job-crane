@@ -1,13 +1,15 @@
+import { CLICHES, findCliches, slug, tidyProse } from "../apply/coverLetter.ts";
+import type { ContentPart, LLM } from "../llm/types.ts";
+import { CvDocument, renderCvHtml } from "./document.ts";
+import type { Job, MatchResult } from "../types.ts";
+
+import { chromium } from "playwright";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { chromium } from "playwright";
-import { z } from "zod";
-import { CLICHES, findCliches, slug, tidyProse } from "../apply/coverLetter.ts";
-import type { ContentPart, LLM } from "../llm/types.ts";
 import { pdfToText } from "../profile/extract.ts";
-import type { Job, MatchResult } from "../types.ts";
-import { CvDocument, renderCvHtml } from "./document.ts";
+import { currentBrowser, launchOptions } from "../browserChoice.ts";
+import { z } from "zod";
 
 const BASE_SYSTEM = `Transcribe the attached CV into the given structure, exactly as written. Do not rephrase, shorten, reorder, or add anything. Keep dates, titles, company names, and punctuation verbatim. Put each section in the matching field; anything that fits no field goes in extraSections with its own heading.`;
 
@@ -157,7 +159,7 @@ export async function tailorCv(
 }
 
 export async function renderCvPdf(doc: CvDocument, outPath: string): Promise<void> {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(launchOptions(currentBrowser()));
   try {
     const page = await browser.newPage();
     await page.setContent(renderCvHtml(doc), { waitUntil: "load" });
@@ -173,7 +175,7 @@ export async function renderCvPdf(doc: CvDocument, outPath: string): Promise<voi
   }
 }
 
-export interface TailoredCv {
+interface TailoredCv {
   pdfPath: string;
   document: CvDocument;
 }
@@ -191,7 +193,7 @@ export function tailoredCvPaths(dataDir: string, jobId: string, name: string) {
   return { dir, pdf: path.join(dir, file), json: path.join(dir, "cv.json") };
 }
 
-export interface EnsureCvInput {
+interface EnsureCvInput {
   llm: LLM;
   model: string;
   cvPath: string;

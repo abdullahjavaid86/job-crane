@@ -17,7 +17,7 @@ import {
 
 const dirs: string[] = [];
 const tmp = () => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "jobbot-svc-"));
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-svc-"));
   dirs.push(d);
   return d;
 };
@@ -51,12 +51,14 @@ const service = (home: string, exec: Exec, free = async () => true) =>
 describe("renderPlist", () => {
   it("runs the dashboard on the given port from the project folder", () => {
     const xml = renderPlist(SERVICE_LABEL, spec("/h"), "/h/App.app/Contents/MacOS/run");
-    expect(xml).toContain("<key>Label</key><string>com.jobbot.node-service</string>");
+    expect(xml).toContain("<key>Label</key><string>com.jobcrane.node-service</string>");
     expect(xml).toMatch(
-      /<key>AssociatedBundleIdentifiers<\/key>\s*<array>\s*<string>com.jobbot.node-service<\/string>/,
+      /<key>AssociatedBundleIdentifiers<\/key>\s*<array>\s*<string>com.jobcrane.node-service<\/string>/,
     );
-    expect(xml).toContain("<!-- JobBot Node Service:");
-    expect(xml).toMatch(/<key>JOBBOT_PROCESS_TITLE<\/key><string>JobBot Node Service<\/string>/);
+    expect(xml).toContain("<!-- Jobcrane Node Service:");
+    expect(xml).toMatch(
+      /<key>JOBCRANE_PROCESS_TITLE<\/key><string>Jobcrane Node Service<\/string>/,
+    );
     expect(xml).toMatch(
       /<string>\/h\/App.app\/Contents\/MacOS\/run<\/string>\s*<string>dashboard<\/string>\s*<string>--port<\/string>\s*<string>4310<\/string>/,
     );
@@ -91,14 +93,16 @@ describe("LaunchdService", () => {
       ["launchctl", "bootstrap", "gui/501", svc.plist],
     ]);
   });
-  it("installs an app bundle named JobBot Node Service that launchd runs", async () => {
+  it("installs an app bundle named Jobcrane Node Service that launchd runs", async () => {
     const home = tmp();
     const svc = service(home, fakeLaunchctl().exec);
     await svc.install(spec(home));
-    expect(svc.appDir).toBe(path.join(home, "Applications", "JobBot Node Service.app"));
+    expect(svc.appDir).toBe(path.join(home, "Applications", "Jobcrane Node Service.app"));
     const info = fs.readFileSync(path.join(svc.appDir, "Contents", "Info.plist"), "utf8");
-    expect(info).toContain("<key>CFBundleIdentifier</key><string>com.jobbot.node-service</string>");
-    expect(info).toContain("<key>CFBundleName</key><string>JobBot Node Service</string>");
+    expect(info).toContain(
+      "<key>CFBundleIdentifier</key><string>com.jobcrane.node-service</string>",
+    );
+    expect(info).toContain("<key>CFBundleName</key><string>Jobcrane Node Service</string>");
     const exe = bundleExecutable(svc.appDir);
     expect(fs.statSync(exe).mode & 0o777).toBe(0o755);
     expect(fs.readFileSync(svc.plist, "utf8")).toContain(`<string>${exe}</string>`);
@@ -108,7 +112,7 @@ describe("LaunchdService", () => {
     const svc = service(home, fakeLaunchctl().exec);
     fs.mkdirSync(path.join(svc.appDir, "Contents"), { recursive: true });
     fs.writeFileSync(path.join(svc.appDir, "Contents", "Info.plist"), "someone else's app");
-    await expect(svc.install(spec(home))).rejects.toThrow(/is not JobBot Node Service/);
+    await expect(svc.install(spec(home))).rejects.toThrow(/is not Jobcrane Node Service/);
     svc.uninstall();
     expect(fs.existsSync(svc.appDir)).toBe(true);
   });
@@ -124,7 +128,7 @@ describe("LaunchdService", () => {
     const fail = { ok: false, out: "Bootstrap failed: 37: Operation already in progress\n" };
     const { exec } = fakeLaunchctl({ bootstrap: Array.from({ length: 5 }, () => ({ ...fail })) });
     await expect(service(home, exec).install(spec(home))).rejects.toThrow(
-      "launchctl could not start JobBot Node Service: Bootstrap failed: 37: Operation already in progress",
+      "launchctl could not start Jobcrane Node Service: Bootstrap failed: 37: Operation already in progress",
     );
   });
   it("refuses a port another program holds, without writing the agent", async () => {
@@ -144,7 +148,7 @@ describe("LaunchdService", () => {
   });
   it("reads status from launchctl print and the port from the agent", async () => {
     const home = tmp();
-    const printed = "gui/501/com.jobbot.node-service = {\n\tstate = running\n\tpid = 4242\n}";
+    const printed = "gui/501/com.jobcrane.node-service = {\n\tstate = running\n\tpid = 4242\n}";
     const { exec } = fakeLaunchctl({ print: [{ ok: true, out: printed }] });
     const svc = service(home, exec);
     await svc.install(spec(home, { port: 4555 }));
@@ -152,7 +156,7 @@ describe("LaunchdService", () => {
   });
   it("reports an installed agent that is not running", async () => {
     const home = tmp();
-    const printed = "gui/501/com.jobbot.node-service = {\n\tstate = not running\n}";
+    const printed = "gui/501/com.jobcrane.node-service = {\n\tstate = not running\n}";
     const { exec } = fakeLaunchctl({ print: [{ ok: true, out: printed }] });
     const svc = service(home, exec);
     await svc.install(spec(home));

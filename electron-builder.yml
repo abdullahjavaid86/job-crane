@@ -1,0 +1,79 @@
+appId: com.jobcrane.app
+productName: Jobcrane
+copyright: Copyright © 2026 Abdullah Javaid
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - package.json
+  - build/tray*.png
+  - "!**/*.map"
+  # Only this build's copy of the PDF reader's native canvas library (pnpm installs both Mac chips).
+  - "!node_modules/@napi-rs/canvas-!(${platform}-${arch}*)/**"
+# Playwright reads its own files from disk and starts the browser from there.
+asarUnpack:
+  - node_modules/playwright-core/**
+  - node_modules/playwright/**
+electronFuses:
+  # Runs and the dashboard are this binary acting as Node.
+  runAsNode: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
+  enableCookieEncryption: true
+  # The window only loads the local dashboard over http, never file:// pages.
+  grantFileProtocolExtraPrivileges: false
+  # Unsigned Apple Silicon builds still need a valid ad-hoc signature after the fuses change.
+  resetAdHocDarwinSignature: true
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+    - target: zip
+      arch: [x64, arm64]
+  # Unsigned unless CSC_LINK is set; notarised when APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, and
+  # APPLE_TEAM_ID are set.
+  notarize: false
+# The installer window: build/background.png (and @2x), drawn by scripts/icons.mjs. The positions
+# match the arrow in that picture.
+dmg:
+  iconSize: 104
+  contents:
+    - x: 170
+      y: 200
+    - x: 490
+      y: 200
+      type: link
+      path: /Applications
+win:
+  # x64 only: the PDF reader's native canvas library has no Windows arm64 build. Arm PCs run x64
+  # apps through Windows' emulation.
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  artifactName: Jobcrane-Setup-${version}.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+linux:
+  executableName: jobcrane
+  category: Office
+  maintainer: Abdullah Javaid
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+deb:
+  artifactName: jobcrane_${version}_${arch}.${ext}
+# Where the installed app looks for updates. The workflow uploads the installers and the
+# latest*.yml update files to a draft release; publishing the draft ships the version.
+publish:
+  provider: github
+  owner: abdullahjavaid86
+  repo: job-crane
+  releaseType: draft

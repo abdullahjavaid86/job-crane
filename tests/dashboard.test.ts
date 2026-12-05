@@ -66,7 +66,7 @@ const verdict = (jobId: string, score: number, eligible = true) => ({
 });
 
 beforeAll(async () => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobbot-dash-"));
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-dash-"));
   store = new StateStore(dir);
   control = new ControlStore(dir);
   runs = new RunManager({ control, cwd: dir, dataDir: dir, spawnArgs: fakeSpawn });
@@ -115,6 +115,7 @@ beforeAll(async () => {
       return { pdfPath: tailoredCvPaths(dir, j.id, "Ada Khan").pdf };
     },
     port: 0,
+    instanceId: "test-instance",
   });
 });
 afterAll(async () => {
@@ -137,6 +138,10 @@ describe("dashboard pages and guard", () => {
     expect(await page.text()).toContain('<script src="/app.js">');
     expect((await fetch(`${base()}/app.js`)).headers.get("content-type")).toContain("javascript");
     expect((await fetch(`${base()}/app.css`)).headers.get("content-type")).toContain("text/css");
+    const logo = await fetch(`${base()}/logo.svg`);
+    expect(logo.status).toBe(200);
+    expect(logo.headers.get("content-type")).toContain("image/svg+xml");
+    expect(await logo.text()).toContain('aria-label="Jobcrane"');
   });
   it("refuses other hosts, other origins, and non-JSON changes", async () => {
     expect(await raw("/api/summary", { host: "evil.example:80" })).toBe(403);
@@ -265,7 +270,7 @@ describe("jobs and applications", () => {
     expect(png.headers.get("content-type")).toBe("image/png");
     const pdf = await file(tailoredCvPaths(dir, "a", "Ada Khan").pdf);
     expect(pdf.headers.get("content-type")).toBe("application/pdf");
-    expect((await file(path.join(dir, "jobbot.sqlite"))).status).toBe(404);
+    expect((await file(path.join(dir, "jobcrane.sqlite"))).status).toBe(404);
     expect((await file(path.join(dir, "screenshots", "..", "..", "x"))).status).toBe(404);
     expect((await file(path.join(dir, "cvs", "missing.pdf"))).status).toBe(404);
   });
@@ -575,10 +580,87 @@ describe("job site settings", () => {
   });
 });
 
+describe("instance id", () => {
+  it("is reported by GET /api/auth, so the app can tell this dashboard from another", async () => {
+    const auth = await getJson<{ instanceId?: string }>("/api/auth");
+    expect(auth.instanceId).toBe("test-instance");
+  });
+});
+
+describe("browser status", () => {
+  it("says which browser runs will use", async () => {
+    const b = await getJson<{ choice: string; name: string }>("/api/browser");
+    expect(["chrome", "msedge", "bundled", "none"]).toContain(b.choice);
+    expect(b.name.length).toBeGreaterThan(0);
+  });
+  it("keeps the download out of the run and schedule pickers", async () => {
+    const meta = await getJson<{ commands: Array<{ command: string }> }>("/api/meta");
+    expect(meta.commands.map((c) => c.command)).not.toContain("browser_install");
+  });
+});
+
+describe("LLM key settings", () => {
+  it("never returns the key, keeps it when absent, clears it on null", async () => {
+    const key = "sk-ant-api03-secretsecret-9z9z";
+    expect((await send("PUT", "/api/llm/settings", { anthropicApiKey: key })).status).toBe(200);
+    const saved = await getJson<Record<string, unknown>>("/api/llm/settings");
+    expect(saved).toEqual({ anthropicApiKey: { set: true, last4: "9z9z" } });
+    expect((await send("PUT", "/api/llm/settings", {})).status).toBe(200);
+    expect(control.getLlmSettings().anthropicApiKey).toBe(key);
+    const cleared = await send("PUT", "/api/llm/settings", { anthropicApiKey: null });
+    expect(JSON.stringify(await cleared.json())).not.toContain("secret");
+    expect(control.getLlmSettings().anthropicApiKey).toBe("");
+  });
+  it("uses a saved key at once in the dashboard itself (cover letters, tailored CVs)", async () => {
+    const saved = {
+      key: process.env.ANTHROPIC_API_KEY,
+      marker: process.env.JOBCRANE_KEY_FROM_SETTINGS,
+    };
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.JOBCRANE_KEY_FROM_SETTINGS;
+    try {
+      await send("PUT", "/api/llm/settings", { anthropicApiKey: "sk-ant-api03-now-in-use-1234" });
+      expect(process.env.ANTHROPIC_API_KEY).toBe("sk-ant-api03-now-in-use-1234");
+      await send("PUT", "/api/llm/settings", { anthropicApiKey: null });
+      expect(process.env.ANTHROPIC_API_KEY).toBeUndefined();
+    } finally {
+      if (saved.key === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = saved.key;
+      if (saved.marker === undefined) delete process.env.JOBCRANE_KEY_FROM_SETTINGS;
+      else process.env.JOBCRANE_KEY_FROM_SETTINGS = saved.marker;
+    }
+  });
+  it("rejects unknown fields and a non-string key", async () => {
+    expect((await send("PUT", "/api/llm/settings", { openai: "x" })).status).toBe(400);
+    expect((await send("PUT", "/api/llm/settings", { anthropicApiKey: 7 })).status).toBe(400);
+  });
+});
+
+describe("appearance", () => {
+  it("is System by default, reported by the open auth route, and saved by PUT", async () => {
+    expect(await getJson("/api/auth")).toMatchObject({ appearance: "system" });
+    const res = await send("PUT", "/api/appearance", { appearance: "dark" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ appearance: "dark" });
+    expect(control.getAppearance()).toBe("dark");
+    expect(await getJson("/api/auth")).toMatchObject({ appearance: "dark" });
+    await send("PUT", "/api/appearance", { appearance: "system" });
+  });
+  it("rejects other values and unknown fields", async () => {
+    expect((await send("PUT", "/api/appearance", { appearance: "blue" })).status).toBe(400);
+    expect((await send("PUT", "/api/appearance", { appearance: "dark", x: 1 })).status).toBe(400);
+    expect((await send("PUT", "/api/appearance", {})).status).toBe(400);
+    expect(control.getAppearance()).toBe("system");
+  });
+});
+
 describe("sign-in runs", () => {
   it("are not offered in the run and schedule pickers", async () => {
     const meta = await getJson<{ commands: Array<{ command: string }> }>("/api/meta");
     expect(meta.commands.map((c) => c.command)).not.toContain("login");
+    expect(await getJson("/api/meta")).toMatchObject({
+      version: expect.stringMatching(/^\d+\.\d+\.\d+/),
+    });
   });
   it("report each site's last sign-in check", async () => {
     control.setLogin("wellfound", { signedIn: true, checkedAt: "2026-12-01T00:00:00.000Z" });

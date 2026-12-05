@@ -30,7 +30,7 @@ export interface PageInventory {
   bodyText: string;
 }
 
-const ATTR = "data-jobbot-id";
+const ATTR = "data-jobcrane-id";
 const T = { timeout: 5_000 };
 
 /** Tag every interactive element with a stable id and describe it. Runs inside the page. */

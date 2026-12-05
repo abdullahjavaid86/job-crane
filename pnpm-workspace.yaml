@@ -1,4 +1,6 @@
 allowBuilds:
+  electron: true
+  electron-winstaller: false
   esbuild: true
 minimumReleaseAgeExclude:
   - "@oxfmt/binding-android-arm-eabi@0.71.0"
@@ -41,3 +43,20 @@ minimumReleaseAgeExclude:
   - "@oxlint/binding-win32-x64-msvc@1.86.0"
   - oxfmt@0.71.0
   - oxlint@1.86.0
+# Both Mac chips: the PDF reader's native canvas library must be in each Mac build, and one Mac
+# builds both.
+supportedArchitectures:
+  os:
+    - current
+  cpu:
+    - current
+    - x64
+    - arm64
+# Patched versions of build and test tools' dependencies (pnpm audit). Only electron-builder and
+# vitest pull these in; the installers are rebuilt and smoke-tested after changing them.
+overrides:
+  tar: 8.0.5
+  minimatch: 11.0.10
+  glob: 14.0.6
+  vite: 8.3.8
+  source-map-js: 1.2.4

@@ -27,7 +27,7 @@ let letterUrl: string;
 let resumeUrl: string;
 
 beforeAll(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobbot-apply-"));
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-apply-"));
   fs.writeFileSync(path.join(dir, "cv.pdf"), "%PDF-1.4 fake");
   fs.writeFileSync(path.join(dir, "plain.html"), page(false));
   fs.writeFileSync(path.join(dir, "letter.html"), page(true));

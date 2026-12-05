@@ -86,12 +86,22 @@ describe("ControlStore", () => {
   let dir: string;
   let store: ControlStore;
   beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobbot-control-"));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-control-"));
     store = new ControlStore(dir);
   });
   afterEach(() => {
     store.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("keeps the appearance choice, System until one is saved or when unreadable", () => {
+    expect(store.getAppearance()).toBe("system");
+    store.setAppearance("light");
+    expect(store.getAppearance()).toBe("light");
+    const db = new DatabaseSync(path.join(dir, "jobcrane.sqlite"));
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'appearance'").run('"blue"');
+    db.close();
+    expect(store.getAppearance()).toBe("system");
   });
 
   it("stores the password hash and lock policy apart from run settings", () => {
@@ -107,7 +117,7 @@ describe("ControlStore", () => {
   });
 
   it("reads a damaged auth value as no password", () => {
-    const db = new DatabaseSync(path.join(dir, "jobbot.sqlite"));
+    const db = new DatabaseSync(path.join(dir, "jobcrane.sqlite"));
     db.prepare("INSERT INTO settings (key, value) VALUES ('auth', ?)").run("{not json");
     expect(store.getAuth()).toBeNull();
     db.prepare("UPDATE settings SET value = ? WHERE key = 'auth'").run('{"idleMinutes":5}');

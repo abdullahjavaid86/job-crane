@@ -4,9 +4,9 @@ import { loadConfig, parseDotenv } from "../src/config.ts";
 describe("parseDotenv", () => {
   it("strips inline comments from unquoted values", () => {
     expect(
-      parseDotenv("JOBBOT_MODEL=qwen3:4b-instruct         # or an Ollama model such as llama3.1"),
+      parseDotenv("JOBCRANE_MODEL=qwen3:4b-instruct         # or an Ollama model such as llama3.1"),
     ).toEqual({
-      JOBBOT_MODEL: "qwen3:4b-instruct",
+      JOBCRANE_MODEL: "qwen3:4b-instruct",
     });
   });
   it("keeps # inside quotes and strips the quotes", () => {
@@ -33,10 +33,10 @@ describe("loadConfig", () => {
   it("defaults the model per provider and rejects bad providers", () => {
     const save = { ...process.env };
     try {
-      delete process.env.JOBBOT_MODEL;
-      process.env.JOBBOT_PROVIDER = "ollama";
+      delete process.env.JOBCRANE_MODEL;
+      process.env.JOBCRANE_PROVIDER = "ollama";
       expect(loadConfig()).toMatchObject({ provider: "ollama", model: "qwen3:4b-instruct" });
-      process.env.JOBBOT_PROVIDER = "nope";
+      process.env.JOBCRANE_PROVIDER = "nope";
       expect(() => loadConfig()).toThrow(/Unknown provider/);
     } finally {
       process.env = save;

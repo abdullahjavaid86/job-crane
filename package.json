@@ -1,40 +1,56 @@
 {
-  "name": "job-application-bot",
-  "version": "0.1.0",
+  "name": "jobcrane",
+  "version": "1.1.0",
   "private": true,
   "description": "CLI agent that reads your CV, finds remote jobs across portals, scores them with Claude, and applies.",
+  "homepage": "https://jobcrane.cranedev.io",
+  "license": "MIT",
+  "author": "Abdullah Javaid",
   "bin": {
-    "jobbot": "./src/cli.ts"
+    "jobcrane": "./src/cli.ts"
   },
   "type": "module",
+  "main": "dist/electron/main.js",
   "scripts": {
-    "jobbot": "node src/cli.ts",
-    "jobbot:local": "pnpm jobbot run --provider ollama --model qwen3:8b",
+    "jobcrane": "node src/cli.ts",
+    "jobcrane:local": "pnpm jobcrane run --provider ollama --model qwen3:8b",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint src tests",
+    "lint": "oxlint src electron tests",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "test": "vitest run",
-    "check": "pnpm typecheck && pnpm lint && pnpm fmt:check && pnpm test"
+    "check": "pnpm typecheck && pnpm lint && pnpm fmt:check && pnpm test",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-public.mjs",
+    "app:dev": "pnpm build && electron .",
+    "dist": "pnpm build && electron-builder",
+    "clean:releases": "node scripts/clean-releases.mjs",
+    "dist:mac": "pnpm build && electron-builder --mac",
+    "dist:win": "pnpm build && electron-builder --win",
+    "dist:linux": "pnpm build && electron-builder --linux"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.128.0",
     "commander": "15.0.0",
     "croner": "11.0.1",
+    "electron-updater": "6.8.11",
     "fast-xml-parser": "5.12.1",
     "p-limit": "7.3.3",
     "pdf-parse": "2.4.5",
     "playwright": "1.63.0",
-    "zod": "4.6.6"
+    "zod": "4.6.7"
   },
   "devDependencies": {
+    "@electron/fuses": "2.1.3",
     "@types/node": "26.6.3",
+    "electron": "45.4.1",
+    "electron-builder": "26.18.1",
     "oxfmt": "0.71.0",
     "oxlint": "1.86.0",
     "typescript": "5.9.3",
-    "vitest": "5.0.2"
+    "vitest": "5.1.1"
   },
   "engines": {
     "node": ">=22"
-  }
+  },
+  "productName": "Jobcrane"
 }

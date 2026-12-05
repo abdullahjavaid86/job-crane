@@ -8,7 +8,7 @@ import { job } from "./helpers.ts";
 
 const dirs: string[] = [];
 const tmp = () => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "jobbot-"));
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-"));
   dirs.push(d);
   return d;
 };
@@ -51,7 +51,7 @@ describe("StateStore (SQLite)", () => {
     s.reject("t:2", "why");
     s.setProfileHash("abc");
     s.close();
-    expect(fs.existsSync(path.join(dir, "jobbot.sqlite"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "jobcrane.sqlite"))).toBe(true);
     const again = new StateStore(dir);
     expect(again.getJob("t:1")).toEqual({ ...j, title: "Renamed" });
     expect(again.getMatch("t:1")).toEqual(verdict("t:1", 90));

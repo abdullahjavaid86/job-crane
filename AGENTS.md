@@ -18,11 +18,21 @@ do not need to scan the code to orient yourself. Then read only the files your t
 
 Small fixes (one file, obvious change) skip the spec and plan but still need tests.
 
+Every pull request that changes what users get raises the version in `package.json` once,
+following `docs/versioning.md` (MAJOR breaks, MINOR adds, PATCH fixes).
+
 ## Commands
 
 - `pnpm check`: typecheck, lint (oxlint), format check (oxfmt), tests (vitest). Must pass with zero warnings.
 - `pnpm fmt`: format. `pnpm vitest run tests/<file>.test.ts`: one test file.
-- `pnpm jobbot dashboard --port <n>`: run the dashboard. `JOBBOT_DATA_DIR=<dir>` points it at other data.
+- `pnpm jobcrane dashboard --port <n>`: run the dashboard. `JOBCRANE_DATA_DIR=<dir>` points it at other
+  data; `JOBCRANE_HOME=<dir>` points it at another app home (data, CV, instructions).
+- `pnpm build`: compile to `dist/`. `pnpm app:dev`: build and open the desktop app.
+- `JOBCRANE_E2E_ELECTRON=1 pnpm vitest run tests/electron.e2e.test.ts`: desktop app tests (after
+  `pnpm build`; they open real windows). `pnpm dist:mac` (or `dist:win`, `dist:linux`) builds
+  installers into `release/`; `node scripts/smoke-app.mjs <app executable>` checks a packaged app.
+  `pnpm clean:releases` moves builds of older versions out of `release/` (`--dry-run` lists them).
+  `node scripts/icons.mjs` redraws the logo, app and tray icons, and the installer background.
 
 ## Rules
 

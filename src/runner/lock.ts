@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import process from "node:process";
 
 /** Who holds the run lock: one bot command at a time, across the dashboard and terminals. */
@@ -70,4 +71,23 @@ export function acquireLock(dataDir: string, command: string): () => void {
     }
   }
   throw new Error(`Could not take the run lock at ${file}`);
+}
+
+/**
+ * A run is going: a terminal run holds the lock, or the dashboard has one in progress. Read
+ * straight from the files, so the desktop app can ask without a dashboard session.
+ */
+export function runActive(dataDir: string): boolean {
+  if (readLock(dataDir)) return true;
+  const file = path.join(dataDir, "jobcrane.sqlite");
+  if (!fs.existsSync(file)) return false;
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    return db.prepare("SELECT 1 FROM runs WHERE status = 'running' LIMIT 1").get() !== undefined;
+  } catch {
+    // No runs table yet: nothing has ever run.
+    return false;
+  } finally {
+    db.close();
+  }
 }

@@ -5,9 +5,9 @@ description: Use when changing SQLite tables, ControlStore/StateStore methods, s
 
 # Storage change
 
-- Two databases in `data/` (see `docs/memory.md`): `state.sqlite` via `StateStore`
-  (`src/store/state.ts`) for job data, `jobbot.sqlite` via `ControlStore` (`src/store/control.ts`)
-  for dashboard state. Both use `node:sqlite` `DatabaseSync`, WAL mode.
+- One database file, `data/jobcrane.sqlite` (see `docs/memory.md`), opened by two stores:
+  `StateStore` (`src/store/state.ts`) for job data and `ControlStore` (`src/store/control.ts`) for
+  dashboard state, in separate tables. Both use `node:sqlite` `DatabaseSync`, WAL mode.
 - Schema lives in the `SCHEMA` string as `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`.
   There are no migrations: new tables and indexes are fine; changing an existing column needs an
   explicit, tested upgrade step on open. Never drop user data.

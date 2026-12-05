@@ -8,7 +8,7 @@ description: Use before reporting any change in this repo as done - runs the che
 1. `pnpm check` must pass with zero warnings. Paste the failing output if it does not.
 2. Dashboard work: test the real page in headless Playwright (the project already depends on it).
    - Copy the data: `cp -R data "$SCRATCH/data-copy"`, then
-     `JOBBOT_DATA_DIR="$SCRATCH/data-copy" pnpm jobbot dashboard --port 4399` in the background.
+     `JOBCRANE_DATA_DIR="$SCRATCH/data-copy" pnpm jobcrane dashboard --port 4399` in the background.
      Never use port 4310 or the live `data/`.
    - Script the flow with `chromium.launch()`, collect `pageerror` and console errors (expect none),
      check `document.documentElement.scrollWidth <= innerWidth` at 390 px and 1280 px, and take

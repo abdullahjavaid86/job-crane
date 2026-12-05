@@ -1,0 +1,366 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { _electron as electron, chromium, type ElectronApplication } from "playwright";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { ControlStore } from "../src/store/control.ts";
+
+/**
+ * The desktop app, end to end, against the compiled build (`pnpm build` first). Slow and needs a
+ * display, so it only runs with JOBCRANE_E2E_ELECTRON=1.
+ */
+const ROOT = path.join(import.meta.dirname, "..");
+const MAIN = path.join(ROOT, "dist", "electron", "main.js");
+const run = process.env.JOBCRANE_E2E_ELECTRON === "1" ? describe : describe.skip;
+
+const homes: string[] = [];
+const apps: ElectronApplication[] = [];
+const children: ChildProcess[] = [];
+const servers: net.Server[] = [];
+
+/** A home with data, so the import question (a native dialog) stays away. */
+function newHome(): string {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-app é-"));
+  homes.push(home);
+  // A past run means the app has data of its own, so it does not offer to import.
+  const control = new ControlStore(path.join(home, "data"));
+  const past = control.startRun({ command: "report" }, "manual", null);
+  control.finishRun(past.id, "succeeded", 0, "");
+  control.close();
+  return home;
+}
+
+async function launch(home: string, env: Record<string, string> = {}) {
+  const app = await electron.launch({
+    args: [MAIN],
+    env: { ...process.env, JOBCRANE_HOME: home, ...env } as Record<string, string>,
+  });
+  apps.push(app);
+  const win = await app.firstWindow();
+  await win.waitForLoadState("domcontentloaded");
+  return { app, win };
+}
+
+const portOf = (url: string) => Number(new URL(url).port);
+
+/** A TCP server that accepts and never answers: an AI provider that keeps a run busy. */
+async function silentServer(): Promise<number> {
+  const server = net.createServer(() => {});
+  servers.push(server);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return (server.address() as net.AddressInfo).port;
+}
+
+/** A small real PDF with text, so the CV reader gets as far as asking the AI. */
+async function makePdf(file: string): Promise<void> {
+  const browser = await chromium.launch();
+  const page = await browser.newPage();
+  await page.setContent("<h1>Ada Khan</h1><p>Software engineer, 10 years of TypeScript.</p>");
+  await page.pdf({ path: file });
+  await browser.close();
+}
+
+beforeAll(() => {
+  if (process.env.JOBCRANE_E2E_ELECTRON === "1" && !fs.existsSync(MAIN))
+    throw new Error("Run `pnpm build` first: dist/electron/main.js is missing.");
+});
+
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.close().catch(() => {});
+  for (const child of children.splice(0)) child.kill();
+  for (const server of servers.splice(0)) server.close();
+  for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true });
+});
+
+run("desktop app", () => {
+  it("shows the dashboard and keeps other sites out of the window", async () => {
+    const { app, win } = await launch(newHome());
+    await expect.poll(() => win.title(), { timeout: 15_000 }).toMatch(/Jobcrane$/);
+    const home = new URL(win.url()).origin;
+    await app.evaluate(({ shell }) => {
+      const opened: string[] = [];
+      (globalThis as { opened?: string[] }).opened = opened;
+      shell.openExternal = async (url: string) => {
+        opened.push(url);
+      };
+    });
+    await win.evaluate(() => window.open("https://example.com/job"));
+    await win.evaluate(() => {
+      location.href = "https://example.org/";
+    });
+    await win.waitForTimeout(1000);
+    expect(new URL(win.url()).origin).toBe(home);
+    expect(app.windows()).toHaveLength(1);
+    const opened = await app.evaluate(() => (globalThis as { opened?: string[] }).opened);
+    expect(opened).toEqual(["https://example.com/job", "https://example.org/"]);
+  });
+
+  it("looks like the app: the page knows it is inside it", async () => {
+    const { win } = await launch(newHome());
+    await expect.poll(() => win.title(), { timeout: 15_000 }).toMatch(/Jobcrane$/);
+    expect(await win.evaluate(() => navigator.userAgent)).toMatch(
+      /JobcraneDesktop\/[\w.-]+ \((mac|windows|linux)\)$/,
+    );
+    expect(await win.evaluate(() => document.documentElement.classList.contains("desktop"))).toBe(
+      true,
+    );
+    const osName = await win.evaluate(() => document.documentElement.dataset.os);
+    expect(osName).toBe({ darwin: "mac", win32: "windows" }[process.platform as string] ?? "linux");
+  });
+
+  it("goes to a section from the View menu", async () => {
+    const { app, win } = await launch(newHome());
+    await expect.poll(() => win.title(), { timeout: 15_000 }).toMatch(/Jobcrane$/);
+    await app.evaluate(({ Menu }) => {
+      const view = Menu.getApplicationMenu()!.items.find((i) => i.label === "View")!;
+      view.submenu!.items.find((i) => i.label === "Schedules")!.click();
+    });
+    await expect
+      .poll(() => win.evaluate(() => location.hash), { timeout: 5000 })
+      .toBe("#/schedules");
+  });
+
+  it("remembers the window size between launches", async () => {
+    const home = newHome();
+    const first = await launch(home);
+    await first.app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]!.setSize(1111, 777),
+    );
+    await first.win.waitForTimeout(1200);
+    await first.app.close();
+    apps.pop();
+    const saved = JSON.parse(fs.readFileSync(path.join(home, "window-state.json"), "utf8"));
+    expect(saved).toMatchObject({ width: 1111, height: 777, maximized: false });
+    const second = await launch(home);
+    const size = await second.app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]!.getSize(),
+    );
+    expect(size).toEqual([1111, 777]);
+  });
+
+  it("opens the dashboard's own files in an app window, not the browser", async () => {
+    const { app, win } = await launch(newHome());
+    await expect.poll(() => win.title(), { timeout: 15_000 }).toMatch(/Jobcrane$/);
+    await app.evaluate(({ shell }) => {
+      (globalThis as { opened?: string[] }).opened = [];
+      shell.openExternal = async (url: string) => {
+        (globalThis as { opened?: string[] }).opened!.push(url);
+      };
+    });
+    const child = app.waitForEvent("window");
+    await win.evaluate(() => window.open(`${location.origin}/api/auth?t=secret-token`, "_blank"));
+    const page = await child;
+    expect(new URL(page.url()).pathname).toBe("/api/auth");
+    expect(await app.evaluate(() => (globalThis as { opened?: string[] }).opened)).toEqual([]);
+  });
+
+  it("uses another port when 4310 is taken", async () => {
+    const holder = net.createServer();
+    servers.push(holder);
+    await new Promise<void>((resolve) => {
+      holder.once("error", () => resolve());
+      holder.listen(4310, "127.0.0.1", () => resolve());
+    });
+    const { win } = await launch(newHome());
+    expect(portOf(win.url())).not.toBe(4310);
+  });
+
+  it("runs one copy per home: a second launch exits and leaves the first running", async () => {
+    const home = newHome();
+    const { win } = await launch(home);
+    const second = spawn(
+      path.join(
+        ROOT,
+        "node_modules",
+        ".bin",
+        process.platform === "win32" ? "electron.cmd" : "electron",
+      ),
+      [MAIN],
+      { env: { ...process.env, JOBCRANE_HOME: home }, stdio: "ignore" },
+    );
+    children.push(second);
+    const code = await new Promise<number | null>((r) => second.once("exit", r));
+    expect(code).toBe(0);
+    expect(await win.title()).toMatch(/Jobcrane$/);
+  });
+
+  it("opens a dashboard already running for the home, and leaves it running on quit", async () => {
+    const home = newHome();
+    const port = await silentServer().then(async (p) => {
+      servers.pop()?.close();
+      return p;
+    });
+    const cli = spawn(
+      process.execPath,
+      [path.join(ROOT, "src", "cli.ts"), "dashboard", "--port", String(port)],
+      {
+        env: { ...process.env, JOBCRANE_HOME: home },
+        stdio: "ignore",
+      },
+    );
+    children.push(cli);
+    await expect
+      .poll(
+        async () =>
+          fetch(`http://127.0.0.1:${port}/api/auth`)
+            .then((r) => r.ok)
+            .catch(() => false),
+        {
+          timeout: 15_000,
+        },
+      )
+      .toBe(true);
+    const { app, win } = await launch(home);
+    expect(portOf(win.url())).toBe(port);
+    await app.close();
+    apps.pop();
+    expect(cli.exitCode).toBeNull();
+    expect((await fetch(`http://127.0.0.1:${port}/api/auth`)).ok).toBe(true);
+  });
+
+  it("starts its own dashboard when the one it was showing stops", async () => {
+    const home = newHome();
+    const port = await silentServer().then(async (p) => {
+      servers.pop()?.close();
+      return p;
+    });
+    const cli = spawn(
+      process.execPath,
+      [path.join(ROOT, "src", "cli.ts"), "dashboard", "--port", String(port)],
+      { env: { ...process.env, JOBCRANE_HOME: home }, stdio: "ignore" },
+    );
+    children.push(cli);
+    await expect
+      .poll(
+        async () =>
+          fetch(`http://127.0.0.1:${port}/api/auth`)
+            .then((r) => r.ok)
+            .catch(() => false),
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+    const { win } = await launch(home);
+    expect(portOf(win.url())).toBe(port);
+    cli.kill("SIGTERM");
+    await expect.poll(() => portOf(win.url()), { timeout: 30_000, interval: 1000 }).not.toBe(port);
+    expect(await win.evaluate(async () => (await fetch("/api/auth")).ok)).toBe(true);
+  });
+
+  it("quitting stops an active run, records it as stopped, and exits within 10 s", async () => {
+    const home = newHome();
+    await makePdf(path.join(home, "cv.pdf"));
+    const ai = await silentServer();
+    const { app, win } = await launch(home, {
+      OLLAMA_HOST: `http://127.0.0.1:${ai}`,
+    });
+    const base = new URL(win.url()).origin;
+    const put = await fetch(`${base}/api/settings`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "ollama", model: "qwen3:4b-instruct" }),
+    });
+    expect(put.status).toBe(200);
+    const started = await fetch(`${base}/api/runs`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ task: { command: "profile" }, interactive: false }),
+    });
+    expect(started.status).toBe(202);
+    const { run: record } = (await started.json()) as { run: { id: number } };
+    await win.waitForTimeout(3000);
+    const t = Date.now();
+    await app.close();
+    apps.pop();
+    expect(Date.now() - t).toBeLessThan(12_000);
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(path.join(home, "data", "jobcrane.sqlite"));
+    const row = db.prepare("SELECT status FROM runs WHERE id = ?").get(record.id) as {
+      status: string;
+    };
+    db.close();
+    expect(row.status).toBe("stopped");
+    expect(fs.existsSync(path.join(home, "data", "dashboard.json"))).toBe(false);
+  });
+
+  it("opens without errors and starts each page at its top", async () => {
+    const { app, win } = await launch(newHome());
+    let stderr = "";
+    app.process().stderr?.on("data", (d: Buffer) => (stderr += d.toString()));
+    // No CV yet: the app opens Settings scrolled down to the CV upload.
+    await expect
+      .poll(() => win.evaluate(() => location.hash), { timeout: 15_000 })
+      .toBe("#/settings/cv");
+    await expect.poll(() => win.evaluate(() => scrollY)).toBeGreaterThan(0);
+    await win.evaluate(() => {
+      location.hash = "#/overview";
+    });
+    await expect.poll(() => win.title()).toMatch(/^Overview/);
+    expect(await win.evaluate(() => scrollY)).toBe(0);
+    expect(stderr).not.toMatch(/Unhandled|Render frame was disposed/);
+  });
+
+  it("follows the Appearance setting in the window's own theme", async () => {
+    const { app, win } = await launch(newHome());
+    await expect.poll(() => win.title(), { timeout: 15_000 }).toMatch(/Jobcrane$/);
+    await win.evaluate(() => {
+      location.hash = "#/settings";
+    });
+    const themeSourceNow = () => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
+    const dataTheme = () => win.evaluate(() => document.documentElement.dataset.theme ?? null);
+    await win.locator('input[data-appearance][value="light"]').check({ force: true });
+    await expect.poll(themeSourceNow).toBe("light");
+    expect(await dataTheme()).toBe("light");
+    await win.locator('input[data-appearance][value="system"]').check({ force: true });
+    await expect.poll(themeSourceNow).toBe("system");
+    expect(await dataTheme()).toBeNull();
+  });
+
+  it("keeps every control out of the window's drag areas", async () => {
+    const { win } = await launch(newHome());
+    await expect.poll(() => win.title(), { timeout: 15_000 }).toMatch(/Jobcrane$/);
+    const regions = await win.evaluate(() => ({
+      // Only empty strips drag; a drag area with clickable holes loses clicks after scrolling.
+      dragElements: [...document.querySelectorAll("*")]
+        .filter(
+          (el) => getComputedStyle(el).getPropertyValue("-webkit-app-region").trim() === "drag",
+        )
+        .map((el) => el.tagName + (el.className ? "." + String(el.className) : "")),
+      railStrip: getComputedStyle(document.querySelector(".rail")!, "::before")
+        .getPropertyValue("-webkit-app-region")
+        .trim(),
+      topStrip: getComputedStyle(document.querySelector("main")!, "::before")
+        .getPropertyValue("-webkit-app-region")
+        .trim(),
+    }));
+    expect(regions.dragElements).toEqual([]);
+    if (process.platform !== "linux") {
+      expect(regions.railStrip).toBe("drag");
+      expect(regions.topStrip).toBe("drag");
+    }
+  });
+
+  it("shows the app's version at the bottom of the sidebar", async () => {
+    const { app, win } = await launch(newHome());
+    // Launched by file path, Electron's own getVersion() is Electron's; the app reads package.json.
+    const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
+      version: string;
+    };
+    await expect
+      .poll(() => win.locator("#app-version").textContent(), { timeout: 10_000 })
+      .toBe(`v${version}`);
+    // The version links to the website, which opens in the default browser.
+    await app.evaluate(({ shell }) => {
+      const opened: string[] = [];
+      (globalThis as { opened?: string[] }).opened = opened;
+      shell.openExternal = async (url: string) => {
+        opened.push(url);
+      };
+    });
+    await win.locator("#app-version").click();
+    await expect
+      .poll(() => app.evaluate(() => (globalThis as { opened?: string[] }).opened))
+      .toEqual(["https://jobcrane.cranedev.io/"]);
+  });
+});

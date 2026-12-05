@@ -24,6 +24,8 @@ export const TaskSpec = z.discriminatedUnion("command", [
   z.object({ command: z.literal("report") }),
   /** Opens the bot's browser to sign in to a site once; needs the user, so never scheduled. */
   z.object({ command: z.literal("login"), site: LoginSite }),
+  /** Downloads Playwright's Chromium when no Chrome or Edge is installed. */
+  z.object({ command: z.literal("browser_install") }),
 ]);
 export type TaskSpec = z.infer<typeof TaskSpec>;
 export type TaskCommand = TaskSpec["command"];
@@ -37,7 +39,15 @@ export const TASK_LABELS: Record<TaskCommand, string> = {
   cv: "Tailor CVs",
   report: "Report",
   login: "Sign in to a site",
+  browser_install: "Download browser",
 };
+
+/**
+ * Setup tasks start from Settings, not from the run or schedule pickers. They need no CV and are
+ * never scheduled.
+ */
+const SETUP_COMMANDS: ReadonlySet<TaskCommand> = new Set(["login", "browser_install"]);
+export const isSetupTask = (command: TaskCommand) => SETUP_COMMANDS.has(command);
 
 /** Defaults for every launched run; edited on the dashboard's settings page. */
 export const RunSettings = z.object({
@@ -45,7 +55,7 @@ export const RunSettings = z.object({
   model: z.string().max(200).default("").describe("Empty means the provider's default model"),
   headless: z.boolean().default(false),
   tailorCv: z.boolean().default(true),
-  /** macOS notification when a run is waiting for an answer (logins, CAPTCHAs, submit?). */
+  /** A system notification when a run is waiting for an answer (logins, CAPTCHAs, submit?). */
   notify: z.boolean().default(true),
 });
 export type RunSettings = z.infer<typeof RunSettings>;
@@ -59,7 +69,8 @@ export function taskArgs(task: TaskSpec, settings: RunSettings): string[] {
   const args = ["--provider", settings.provider];
   if (settings.model.trim()) args.push("--model", settings.model.trim());
   if (settings.headless) args.push("--headless");
-  args.push(task.command);
+  // `browser_install` is the `browser install` subcommand.
+  args.push(task.command === "browser_install" ? "browser" : task.command);
   const cvFlag = settings.tailorCv ? "--tailor-cv" : "--no-tailor-cv";
   switch (task.command) {
     case "run":
@@ -100,6 +111,9 @@ export function taskArgs(task: TaskSpec, settings: RunSettings): string[] {
       break;
     case "login":
       args.push(task.site);
+      break;
+    case "browser_install":
+      args.push("install");
       break;
   }
   return args;

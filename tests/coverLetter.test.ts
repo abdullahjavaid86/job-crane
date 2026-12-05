@@ -74,7 +74,7 @@ describe("writeCoverLetter", () => {
 describe("ensureCoverLetter", () => {
   let dir: string;
   beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobbot-cl-"));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-cl-"));
   });
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 

@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import type { HostPort } from "./host.ts";
 import { log } from "./log.ts";
 
 export interface Notice {
@@ -39,8 +40,24 @@ export function waitingNotice(
 ): Notice {
   const url = `http://127.0.0.1:${port}`;
   return {
-    title: "JobBot",
+    title: "Jobcrane",
     subtitle: `Run #${runId} is waiting for you`,
     message: hideQuestion ? `Answer at ${url}` : `Answer at ${url}: ${question}`,
   };
+}
+
+/**
+ * Inside the desktop app, the app shows the notification (on every OS). From a terminal, macOS
+ * gets one through osascript; other systems get none.
+ */
+export function notifyWaiting(
+  n: Notice,
+  host: { port?: HostPort | undefined; platform: NodeJS.Platform },
+  mac: (n: Notice) => void = macNotify,
+): void {
+  if (host.port)
+    // Node's IPC channel to the app, not window.postMessage: there is no origin to target.
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin
+    host.port.postMessage({ type: "notify", notice: n });
+  else if (host.platform === "darwin") mac(n);
 }

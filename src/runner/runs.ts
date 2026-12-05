@@ -44,7 +44,27 @@ export interface RunManagerOptions {
   onQuestion?: (run: RunRecord, question: string) => void;
 }
 
-const CLI = path.join(import.meta.dirname, "..", "cli.ts");
+/** `cli.ts` in source, `cli.js` in the compiled build: the same extension as the asking module. */
+export const cliPath = (moduleFile: string) =>
+  path.join(path.dirname(moduleFile), "..", `cli${path.extname(moduleFile)}`);
+
+const CLI = cliPath(import.meta.filename);
+
+/**
+ * How to start the CLI. Inside the desktop app `execPath` is Electron's binary, which runs as plain
+ * Node with `ELECTRON_RUN_AS_NODE`.
+ */
+export function cliSpawn(
+  execPath: string,
+  versions: NodeJS.ProcessVersions,
+  cli: string,
+): { command: string; args: string[]; env: Record<string, string> } {
+  return {
+    command: execPath,
+    args: [cli],
+    env: versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {},
+  };
+}
 
 /** Launches bot commands one at a time (they share one browser profile) and streams their output. */
 export class RunManager {
@@ -73,21 +93,28 @@ export class RunManager {
     const holder = readLock(this.opts.dataDir);
     if (holder) throw new RunBusyError(null, new RunLockedError(holder).message);
     const settings = this.opts.control.getSettings();
+    const cli = cliSpawn(process.execPath, process.versions, CLI);
     const { command, args } = this.opts.spawnArgs?.(task, settings) ?? {
-      command: process.execPath,
-      args: [CLI, ...taskArgs(task, settings)],
+      command: cli.command,
+      args: [...cli.args, ...taskArgs(task, settings)],
     };
     const record = this.opts.control.startRun(task, trigger, scheduleId);
     const child = spawn(command, args, {
       cwd: this.opts.cwd,
-      env: { ...process.env, JOBBOT_IPC: interactive ? "1" : "0", FORCE_COLOR: "0", NO_COLOR: "1" },
+      env: {
+        ...process.env,
+        ...cli.env,
+        JOBCRANE_IPC: interactive ? "1" : "0",
+        FORCE_COLOR: "0",
+        NO_COLOR: "1",
+      },
       stdio: [interactive ? "pipe" : "ignore", "pipe", "pipe"],
     });
     let resolveDone!: (r: RunRecord) => void;
     const live: LiveRun = {
       record,
       child,
-      log: `$ jobbot ${args.slice(command === process.execPath ? 1 : 0).join(" ")}\n`,
+      log: `$ jobcrane ${args.slice(command === process.execPath ? 1 : 0).join(" ")}\n`,
       question: null,
       stopRequested: false,
       listeners: new Set(),
@@ -189,12 +216,13 @@ export class RunManager {
     return true;
   }
 
-  stop(id: number): boolean {
+  /** Asks the run to stop, and kills it if it has not stopped after `graceMs`. */
+  stop(id: number, graceMs = 10_000): boolean {
     const live = this.live;
     if (live?.record.id !== id) return false;
     live.stopRequested = true;
     live.child.kill("SIGTERM");
-    const hardKill = setTimeout(() => live.child.kill("SIGKILL"), 10_000);
+    const hardKill = setTimeout(() => live.child.kill("SIGKILL"), graceMs);
     void live.done.then(() => clearTimeout(hardKill));
     return true;
   }

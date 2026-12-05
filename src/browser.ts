@@ -1,5 +1,7 @@
 import path from "node:path";
 import { chromium, type BrowserContext, type Page } from "playwright";
+import { launchOptions, profileBrowser } from "./browserChoice.ts";
+import { log } from "./log.ts";
 
 let shared: BrowserContext | null = null;
 
@@ -9,7 +11,11 @@ let shared: BrowserContext | null = null;
  */
 async function getBrowser(dataDir: string, headless: boolean): Promise<BrowserContext> {
   if (shared) return shared;
-  shared = await chromium.launchPersistentContext(path.join(dataDir, "browser-profile"), {
+  const profile = path.join(dataDir, "browser-profile");
+  const { choice, note } = profileBrowser(profile, true);
+  if (note) log.warn(note);
+  shared = await chromium.launchPersistentContext(profile, {
+    ...launchOptions(choice),
     headless,
     viewport: { width: 1280, height: 900 },
     args: ["--disable-blink-features=AutomationControlled"],

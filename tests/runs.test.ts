@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { RunBusyError, RunManager, type RunEvent } from "../src/runner/runs.ts";
+import { cliPath, cliSpawn, RunBusyError, RunManager, type RunEvent } from "../src/runner/runs.ts";
 import { Scheduler } from "../src/runner/scheduler.ts";
 import { TaskSpec, type TaskCommand } from "../src/runner/tasks.ts";
 import { fakeSpawn } from "./fakeBot.ts";
@@ -15,7 +15,7 @@ let control: ControlStore;
 let runs: RunManager;
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobbot-runs-"));
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-runs-"));
   control = new ControlStore(dir);
   runs = new RunManager({ control, cwd: dir, dataDir: dir, spawnArgs: fakeSpawn });
 });
@@ -188,5 +188,70 @@ describe("Scheduler", () => {
     const last = control.lastRunForSchedule(s.id);
     expect(last?.trigger).toBe("schedule");
     if (last) await runs.wait(last.id);
+  });
+});
+
+describe("cliSpawn", () => {
+  it("runs the CLI with Node as is", () => {
+    expect(
+      cliSpawn(
+        "/usr/bin/node",
+        { ...process.versions, electron: undefined } as unknown as NodeJS.ProcessVersions,
+        "/a/cli.ts",
+      ),
+    ).toEqual({
+      command: "/usr/bin/node",
+      args: ["/a/cli.ts"],
+      env: {},
+    });
+  });
+  it("makes Electron's binary act as Node inside the desktop app", () => {
+    const versions = { ...process.versions, electron: "45.4.1" };
+    expect(
+      cliSpawn(
+        "/Applications/Jobcrane.app/Contents/MacOS/Jobcrane",
+        versions,
+        "/r/app.asar/dist/src/cli.js",
+      ),
+    ).toEqual({
+      command: "/Applications/Jobcrane.app/Contents/MacOS/Jobcrane",
+      args: ["/r/app.asar/dist/src/cli.js"],
+      env: { ELECTRON_RUN_AS_NODE: "1" },
+    });
+  });
+});
+
+describe("cliPath", () => {
+  it("keeps the extension of the module asking, so compiled code runs compiled code", () => {
+    expect(cliPath("/repo/src/runner/runs.ts")).toBe(path.join("/repo/src", "cli.ts"));
+    expect(cliPath("/repo/dist/src/runner/runs.js")).toBe(path.join("/repo/dist/src", "cli.js"));
+  });
+});
+
+describe("stop grace", () => {
+  it("kills a run that ignores SIGTERM after the given grace period", async () => {
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-grace-"));
+    const control2 = new ControlStore(dir2);
+    const runs2 = new RunManager({
+      control: control2,
+      cwd: dir2,
+      dataDir: dir2,
+      spawnArgs: () => ({
+        command: process.execPath,
+        args: ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"],
+      }),
+    });
+    try {
+      const rec = runs2.start(TaskSpec.parse({ command: "report" }), "manual", null, false);
+      await new Promise((r) => setTimeout(r, 300));
+      const askedAt = Date.now();
+      runs2.stop(rec.id, 500);
+      const done = await runs2.wait(rec.id);
+      expect(Date.now() - askedAt).toBeLessThan(3000);
+      expect(done?.status).toBe("stopped");
+    } finally {
+      control2.close();
+      fs.rmSync(dir2, { recursive: true, force: true });
+    }
   });
 });

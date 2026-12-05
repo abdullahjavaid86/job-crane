@@ -40,7 +40,7 @@ async function setPassword(next = "first password", token?: string, current?: st
 
 beforeEach(async () => {
   clock.t = 1_000_000;
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobbot-auth-"));
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-auth-"));
   store = new StateStore(dir);
   control = new ControlStore(dir);
   runs = new RunManager({ control, cwd: dir, dataDir: dir, spawnArgs: fakeSpawn });
@@ -84,6 +84,7 @@ describe("without a password", () => {
       unlocked: true,
       policy: { idleMinutes: 15, lockOnBlur: false, blurGraceSeconds: 30 },
       devtoolsAllowed: false,
+      appearance: "system",
     });
   });
   it("reports developer tools as not allowed unless the dashboard was started to allow them", async () => {
@@ -141,6 +142,17 @@ describe("with a password", () => {
       unlocked: true,
     });
     expect(await body(await call("GET", "/api/auth"))).toMatchObject({ unlocked: false });
+  });
+
+  it("reports the appearance while locked, and saves it only with a session", async () => {
+    const token = await setPassword();
+    expect(await body(await call("GET", "/api/auth"))).toMatchObject({ appearance: "system" });
+    const put = (t?: string) =>
+      call("PUT", "/api/appearance", { token: t ?? null, body: { appearance: "light" } });
+    expect((await put()).status).toBe(401);
+    expect(control.getAppearance()).toBe("system");
+    expect((await put(token)).status).toBe(200);
+    expect(control.getAppearance()).toBe("light");
   });
 
   it("keeps the static page open", async () => {
@@ -210,6 +222,7 @@ describe("with a password", () => {
       ["POST", "/api/schedules", { name: "x", cron: "0 2 * * *", task: { command: "report" } }],
       ["PUT", "/api/auth/policy", { idleMinutes: 5 }],
       ["PUT", "/api/sources/settings", { lever: ["palantir"] }],
+      ["PUT", "/api/llm/settings", { anthropicApiKey: "sk-ant-api03-new-key-0000" }],
     ] as const) {
       const res = await call(method, p, { token, body: b });
       expect(res.status, p).toBe(403);

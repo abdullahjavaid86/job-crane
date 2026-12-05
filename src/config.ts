@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { appHome } from "./paths.ts";
 
 type Provider = "anthropic" | "ollama";
 
@@ -22,17 +23,17 @@ export interface Config {
   requestTimeoutMs: number;
 }
 
-export function loadConfig(cwd = process.cwd()): Config {
-  const dataDir = path.resolve(cwd, process.env.JOBBOT_DATA_DIR ?? "data");
-  const provider = parseProvider(process.env.JOBBOT_PROVIDER ?? "anthropic");
+export function loadConfig(cwd = appHome()): Config {
+  const dataDir = path.resolve(cwd, process.env.JOBCRANE_DATA_DIR ?? "data");
+  const provider = parseProvider(process.env.JOBCRANE_PROVIDER ?? "anthropic");
   return {
     provider,
-    model: process.env.JOBBOT_MODEL ?? DEFAULT_MODEL[provider],
+    model: process.env.JOBCRANE_MODEL ?? DEFAULT_MODEL[provider],
     ollamaHost: process.env.OLLAMA_HOST ?? "http://localhost:11434",
     ollamaNumCtx: Number.parseInt(process.env.OLLAMA_NUM_CTX ?? "16384", 10),
     ollamaTimeoutMs: Number.parseInt(process.env.OLLAMA_TIMEOUT_MS ?? String(20 * 60_000), 10),
     dataDir,
-    headless: (process.env.JOBBOT_HEADLESS ?? "false") === "true",
+    headless: (process.env.JOBCRANE_HEADLESS ?? "false") === "true",
     cvPath: null,
     instructionsPath: path.resolve(cwd, "instructions.txt"),
     requestTimeoutMs: 20_000,

@@ -11,7 +11,7 @@ import {
 import type { SourceSettings } from "./settings.ts";
 import type { JobSource, SearchContext } from "./types.ts";
 
-const USER_AGENT = "job-application-bot (personal job search)";
+const USER_AGENT = "jobcrane (personal job search)";
 
 /**
  * Calls a keyed API. Errors never include the URL or the request: Adzuna and Jooble carry the key

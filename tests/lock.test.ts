@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { acquireLock, lockPath, readLock, RunLockedError } from "../src/runner/lock.ts";
+import { acquireLock, lockPath, readLock, RunLockedError, runActive } from "../src/runner/lock.ts";
 import { RunBusyError, RunManager } from "../src/runner/runs.ts";
 import { Scheduler } from "../src/runner/scheduler.ts";
 import { TaskSpec } from "../src/runner/tasks.ts";
@@ -17,7 +17,7 @@ const DEAD_PID = 2 ** 22 + 12345;
 
 let dir: string;
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobbot-lock-"));
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-lock-"));
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -93,7 +93,7 @@ describe("one run at a time across processes", () => {
     try {
       const r = spawnSync(process.execPath, [CLI, "match"], {
         cwd: dir,
-        env: { ...process.env, JOBBOT_DATA_DIR: dir },
+        env: { ...process.env, JOBCRANE_DATA_DIR: dir },
         encoding: "utf8",
       });
       expect(r.status).toBe(1);
@@ -108,12 +108,48 @@ describe("one run at a time across processes", () => {
     try {
       const r = spawnSync(process.execPath, [CLI, "report"], {
         cwd: dir,
-        env: { ...process.env, JOBBOT_DATA_DIR: dir },
+        env: { ...process.env, JOBCRANE_DATA_DIR: dir },
         encoding: "utf8",
       });
       expect(r.status).toBe(0);
     } finally {
       release();
+    }
+  });
+});
+
+describe("runActive", () => {
+  it("is false with no data, no lock, and no running run", () => {
+    const empty = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-active-"));
+    try {
+      expect(runActive(empty)).toBe(false);
+      new ControlStore(empty).close();
+      expect(runActive(empty)).toBe(false);
+    } finally {
+      fs.rmSync(empty, { recursive: true, force: true });
+    }
+  });
+  it("is true while a terminal run holds the lock", () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-active-"));
+    const release = acquireLock(d, "apply");
+    try {
+      expect(runActive(d)).toBe(true);
+    } finally {
+      release();
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+  it("is true while the dashboard has a run going", () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "jobcrane-active-"));
+    const control = new ControlStore(d);
+    try {
+      const run = control.startRun({ command: "report" }, "manual", null);
+      expect(runActive(d)).toBe(true);
+      control.finishRun(run.id, "succeeded", 0, "");
+      expect(runActive(d)).toBe(false);
+    } finally {
+      control.close();
+      fs.rmSync(d, { recursive: true, force: true });
     }
   });
 });

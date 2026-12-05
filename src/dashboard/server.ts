@@ -14,18 +14,23 @@ import {
   verifyPassword,
   StoredAuth,
 } from "./auth.ts";
+import { appVersion } from "../paths.ts";
 import { readLock } from "../runner/lock.ts";
 import { RunBusyError, type RunEvent, type RunManager } from "../runner/runs.ts";
 import { checkCron, type Scheduler } from "../runner/scheduler.ts";
-import { TASK_LABELS, TaskSpec } from "../runner/tasks.ts";
+import { isSetupTask, TASK_LABELS, TaskSpec, type TaskCommand } from "../runner/tasks.ts";
 import { sourceCatalog } from "../sources/index.ts";
 import { LOGIN_SITES } from "../login.ts";
+import { describeBrowser, profileBrowser } from "../browserChoice.ts";
+import { applyLlmPatch, applyStoredKey, maskLlmSettings } from "../llm/keySetting.ts";
 import { applySourcePatch, LoginSite, maskSourceSettings } from "../sources/settings.ts";
-import { ScheduleInput, type ControlStore } from "../store/control.ts";
+import { Appearance, ScheduleInput, type ControlStore } from "../store/control.ts";
 import { MatchQuery, type StateStore } from "../store/state.ts";
 import { ApplicationStatus, Criteria, DEFAULT_CRITERIA, type Job, type Profile } from "../types.ts";
 
 export interface DashboardOptions {
+  /** Written to data/dashboard.json too; tells this dashboard apart from another one's port. */
+  instanceId?: string;
   store: StateStore;
   control: ControlStore;
   runs: RunManager;
@@ -42,7 +47,7 @@ export interface DashboardOptions {
   /** Returns the job's tailored CV PDF, writing one first if missing or if asked to. */
   tailoredCv: (job: Job, regenerate: boolean) => Promise<{ pdfPath: string }>;
   port: number;
-  /** Let the page be used with browser developer tools open (JOBBOT_ALLOW_DEVTOOLS=true). */
+  /** Let the page be used with browser developer tools open (JOBCRANE_ALLOW_DEVTOOLS=true). */
   allowDevtools?: boolean;
   /** Clock for session expiry; tests pass a fake one. */
   now?: () => number;
@@ -54,10 +59,12 @@ export interface DashboardHandle {
 }
 
 const PUBLIC = path.join(import.meta.dirname, "public");
+const APP_VERSION = appVersion();
 const STATIC: Record<string, { file: string; type: string }> = {
   "/": { file: "index.html", type: "text/html; charset=utf-8" },
   "/app.css": { file: "app.css", type: "text/css; charset=utf-8" },
   "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
+  "/logo.svg": { file: "logo.svg", type: "image/svg+xml" },
 };
 
 /** `code` lets the page react (show the lock screen, ask for the password); `extra` joins the body. */
@@ -260,6 +267,7 @@ const MatchPage = MatchQuery.omit({ limit: true, offset: true }).extend({
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
 });
 
+const AppearanceBody = z.object({ appearance: Appearance }).strict();
 const NoteBody = z.object({ body: z.string().trim().min(1).max(5000) });
 
 /** Query parameters with empty values dropped, so "?source=" means "any board". */
@@ -328,13 +336,25 @@ function routes(opts: DashboardOptions, sec: Security): Route[] {
       ({ token }) => {
         const stored = control.getAuth();
         const devtoolsAllowed = opts.allowDevtools === true;
+        const instanceId = opts.instanceId;
+        // Open, so the page has its colours before anyone signs in.
+        const appearance = control.getAppearance();
         if (!stored)
-          return { enabled: false, unlocked: true, policy: AuthPolicy.parse({}), devtoolsAllowed };
+          return {
+            enabled: false,
+            unlocked: true,
+            policy: AuthPolicy.parse({}),
+            devtoolsAllowed,
+            instanceId,
+            appearance,
+          };
         return {
           enabled: true,
           unlocked: Boolean(token && sessions.get(token, stored, { activity: false })),
           policy: policyOf(stored),
           devtoolsAllowed,
+          instanceId,
+          appearance,
         };
       },
       { open: true },
@@ -368,6 +388,16 @@ function routes(opts: DashboardOptions, sec: Security): Route[] {
         await checkPassword(stored, parse(PasswordBody, await readJson(req)).password);
         if (token) sessions.confirm(token);
         return { ok: true };
+      },
+    ],
+    [
+      // Not sensitive: it only changes colours.
+      "PUT",
+      /^\/api\/appearance$/,
+      async ({ req }) => {
+        const { appearance } = parse(AppearanceBody, await readJson(req));
+        control.setAppearance(appearance);
+        return { appearance };
       },
     ],
     [
@@ -601,12 +631,13 @@ function routes(opts: DashboardOptions, sec: Security): Route[] {
       "GET",
       /^\/api\/meta$/,
       () => ({
-        // Sign-in runs start from Settings → Job sites, not from the run or schedule pickers.
-        commands: Object.entries(TASK_LABELS)
-          .filter(([command]) => command !== "login")
+        // Setup runs start from Settings, not from the run or schedule pickers.
+        commands: (Object.entries(TASK_LABELS) as Array<[TaskCommand, string]>)
+          .filter(([command]) => !isSetupTask(command))
           .map(([command, label]) => ({ command, label })),
         sources: sourceCatalog(control.getSourceSettings()),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        version: APP_VERSION,
       }),
     ],
     ["GET", /^\/api\/settings$/, () => control.getSettings()],
@@ -617,6 +648,36 @@ function routes(opts: DashboardOptions, sec: Security): Route[] {
         const patch = await readJson(req);
         try {
           return control.updateSettings(patch);
+        } catch (err) {
+          if (err instanceof z.ZodError) throw invalid(err.issues);
+          throw err;
+        }
+      },
+      SENSITIVE,
+    ],
+    [
+      "GET",
+      /^\/api\/browser$/,
+      () => {
+        // The browser the bot's profile (and its sign-ins) uses; looking does not record it.
+        const { choice } = profileBrowser(path.join(opts.dataDir, "browser-profile"), false);
+        return {
+          choice: choice.kind === "channel" ? choice.channel : choice.kind,
+          name: describeBrowser(choice),
+        };
+      },
+    ],
+    ["GET", /^\/api\/llm\/settings$/, () => maskLlmSettings(control.getLlmSettings())],
+    [
+      "PUT",
+      /^\/api\/llm\/settings$/,
+      async ({ req }) => {
+        try {
+          const next = applyLlmPatch(control.getLlmSettings(), await readJson(req));
+          control.setLlmSettings(next);
+          // Cover letters and tailored CVs are made in this process: use the new key at once.
+          applyStoredKey(process.env, control);
+          return maskLlmSettings(next);
         } catch (err) {
           if (err instanceof z.ZodError) throw invalid(err.issues);
           throw err;
@@ -691,7 +752,7 @@ function routes(opts: DashboardOptions, sec: Security): Route[] {
         const body = await readJson(req);
         const task = parse(TaskSpec, body.task);
         // Signing in to a job site is the one run that does not read the CV.
-        if (task.command !== "login") requireCv();
+        if (!isSetupTask(task.command)) requireCv();
         try {
           json(res, 202, { run: runs.start(task, "manual", null, body.interactive !== false) });
         } catch (err) {

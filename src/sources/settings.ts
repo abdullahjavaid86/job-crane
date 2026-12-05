@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /** Countries Adzuna's API serves. */
-export const ADZUNA_COUNTRIES = [
+const ADZUNA_COUNTRIES = [
   "gb",
   "us",
   "at",
@@ -48,7 +48,7 @@ export const SourceSettings = z.object({
 export type SourceSettings = z.infer<typeof SourceSettings>;
 
 /** A secret in a patch: a new value, `null` to remove it, or absent to keep it. */
-const Secret = z
+export const SecretPatch = z
   .string()
   .trim()
   .min(1, "enter the key, or remove it")
@@ -61,20 +61,20 @@ const SourcePatch = z
     adzuna: z
       .object({
         appId: Text.optional(),
-        appKey: Secret,
+        appKey: SecretPatch,
         country: z.enum(ADZUNA_COUNTRIES).optional(),
       })
       .strict()
       .optional(),
-    jooble: z.object({ apiKey: Secret, location: Text.optional() }).strict().optional(),
-    findwork: z.object({ token: Secret }).strict().optional(),
+    jooble: z.object({ apiKey: SecretPatch, location: Text.optional() }).strict().optional(),
+    findwork: z.object({ token: SecretPatch }).strict().optional(),
     greenhouse: Slugs.optional(),
     lever: Slugs.optional(),
     ashby: Slugs.optional(),
   })
   .strict();
 
-const secret = (patch: string | null | undefined, current: string) =>
+export const mergeSecret = (patch: string | null | undefined, current: string) =>
   patch === undefined ? current : (patch ?? "");
 
 /** Merges a dashboard patch into the saved settings. Throws a ZodError on bad input. */
@@ -83,27 +83,27 @@ export function applySourcePatch(current: SourceSettings, raw: unknown): SourceS
   return SourceSettings.parse({
     adzuna: {
       appId: p.adzuna?.appId ?? current.adzuna.appId,
-      appKey: secret(p.adzuna?.appKey, current.adzuna.appKey),
+      appKey: mergeSecret(p.adzuna?.appKey, current.adzuna.appKey),
       country: p.adzuna?.country ?? current.adzuna.country,
     },
     jooble: {
-      apiKey: secret(p.jooble?.apiKey, current.jooble.apiKey),
+      apiKey: mergeSecret(p.jooble?.apiKey, current.jooble.apiKey),
       location: p.jooble?.location ?? current.jooble.location,
     },
-    findwork: { token: secret(p.findwork?.token, current.findwork.token) },
+    findwork: { token: mergeSecret(p.findwork?.token, current.findwork.token) },
     greenhouse: p.greenhouse ?? current.greenhouse,
     lever: p.lever ?? current.lever,
     ashby: p.ashby ?? current.ashby,
   });
 }
 
-export interface MaskedSecret {
+interface MaskedSecret {
   set: boolean;
   /** The last 4 characters, only for secrets long enough that this gives little away. */
   last4: string;
 }
 
-const mask = (s: string): MaskedSecret => ({
+export const maskSecret = (s: string): MaskedSecret => ({
   set: s !== "",
   last4: s.length >= 12 ? s.slice(-4) : "",
 });
@@ -111,21 +111,24 @@ const mask = (s: string): MaskedSecret => ({
 /** What the page sees: everything but the secret values. */
 export function maskSourceSettings(s: SourceSettings) {
   return {
-    adzuna: { appId: s.adzuna.appId, appKey: mask(s.adzuna.appKey), country: s.adzuna.country },
-    jooble: { apiKey: mask(s.jooble.apiKey), location: s.jooble.location },
-    findwork: { token: mask(s.findwork.token) },
+    adzuna: {
+      appId: s.adzuna.appId,
+      appKey: maskSecret(s.adzuna.appKey),
+      country: s.adzuna.country,
+    },
+    jooble: { apiKey: maskSecret(s.jooble.apiKey), location: s.jooble.location },
+    findwork: { token: maskSecret(s.findwork.token) },
     greenhouse: s.greenhouse,
     lever: s.lever,
     ashby: s.ashby,
   };
 }
-export type MaskedSourceSettings = ReturnType<typeof maskSourceSettings>;
 
 /** Sites the bot signs in to in its own browser (sign in once, session kept). */
 export const LoginSite = z.enum(["yc", "wellfound", "linkedin", "indeed"]);
 export type LoginSite = z.infer<typeof LoginSite>;
 
-export const LoginStatus = z.object({ signedIn: z.boolean(), checkedAt: z.string() });
+const LoginStatus = z.object({ signedIn: z.boolean(), checkedAt: z.string() });
 export type LoginStatus = z.infer<typeof LoginStatus>;
 
 export const Logins = z.partialRecord(LoginSite, LoginStatus);

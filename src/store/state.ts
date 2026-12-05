@@ -137,7 +137,7 @@ export class StateStore {
 
   constructor(dataDir: string) {
     fs.mkdirSync(dataDir, { recursive: true });
-    this.file = path.join(dataDir, "jobbot.sqlite");
+    this.file = path.join(dataDir, "jobcrane.sqlite");
     this.db = new DatabaseSync(this.file);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);

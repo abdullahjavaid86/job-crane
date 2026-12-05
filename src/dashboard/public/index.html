@@ -4,7 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark light" />
-    <title>Job bot</title>
+    <title>Jobcrane</title>
+    <link rel="icon" href="/logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/app.css" />
   </head>
   <body class="booting">
@@ -12,7 +13,7 @@
       <nav class="rail" aria-label="Sections">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true"></span>
-          <span class="brand-name">Job bot</span>
+          <span class="brand-name">Jobcrane</span>
         </div>
         <a href="#/overview" data-nav="overview">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -47,14 +48,31 @@
           </svg>
           <span>Settings</span>
         </a>
-        <button type="button" class="rail-btn" id="lock-now" hidden>
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d="M7 10V8a5 5 0 0 1 10 0v2h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm2 0h6V8a3 3 0 0 0-6 0zm3 4a1.5 1.5 0 0 0-1 2.6V18h2v-1.4a1.5 1.5 0 0 0-1-2.6z"
-            />
-          </svg>
-          <span>Lock</span>
-        </button>
+        <div class="rail-foot">
+          <a
+            class="rail-version"
+            id="app-version"
+            href="https://jobcrane.cranedev.io"
+            target="_blank"
+            rel="noopener"
+            title="Jobcrane website"
+          ></a>
+          <button
+            type="button"
+            class="rail-btn"
+            id="lock-now"
+            title="Lock"
+            aria-label="Lock"
+            hidden
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M7 10V8a5 5 0 0 1 10 0v2h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm2 0h6V8a3 3 0 0 0-6 0zm3 4a1.5 1.5 0 0 0-1 2.6V18h2v-1.4a1.5 1.5 0 0 0-1-2.6z"
+              />
+            </svg>
+            <span class="rail-btn-label">Lock</span>
+          </button>
+        </div>
       </nav>
 
       <main id="main" tabindex="-1">
@@ -76,9 +94,9 @@
     <div class="lock" id="lock" hidden>
       <form class="lock-card" id="unlock-form" data-auth="unlock">
         <span class="brand-mark" aria-hidden="true"></span>
-        <h1>Job bot is locked</h1>
+        <h1>Jobcrane is locked</h1>
         <p>Enter your password to open the dashboard. Runs and schedules keep going meanwhile.</p>
-        <input type="text" name="username" autocomplete="username" value="jobbot" hidden />
+        <input type="text" name="username" autocomplete="username" value="jobcrane" hidden />
         <label class="field">
           <span>Password</span>
           <input type="password" name="password" autocomplete="current-password" required />
@@ -94,7 +112,7 @@
           Changes to settings, search, schedules, and your CV need the password. It is not asked
           again for 5 minutes.
         </p>
-        <input type="text" name="username" autocomplete="username" value="jobbot" hidden />
+        <input type="text" name="username" autocomplete="username" value="jobcrane" hidden />
         <label class="field">
           <span>Password</span>
           <input type="password" name="password" autocomplete="current-password" required />

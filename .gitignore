@@ -6,3 +6,7 @@ cv.pdf
 resume.pdf
 *.log
 .trash/
+release/
+
+# The showcase page is hosted separately, not published with the code.
+site/

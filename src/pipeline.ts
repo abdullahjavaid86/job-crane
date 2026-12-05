@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import process from "node:process";
 import { closeBrowser } from "./browser.ts";
 import type { Config } from "./config.ts";
 import { prefilter } from "./filter/prefilter.ts";
 import { createLLM } from "./llm/index.ts";
 import type { LLM } from "./llm/types.ts";
 import { log } from "./log.ts";
+import { appHome } from "./paths.ts";
 import { ask, canAsk } from "./prompt.ts";
 import { ensureTailoredCv } from "./cv/tailor.ts";
 import { applyToJob } from "./apply/applier.ts";
@@ -60,7 +60,7 @@ export async function ensureProfile(
   rt: Runtime,
   force = false,
 ): Promise<{ profile: Profile; criteria: Criteria; cvPath: string }> {
-  const cvPath = findCv(process.cwd());
+  const cvPath = findCv(appHome());
   if (!cvPath) throw new Error("No CV found. Put your CV at ./cv.pdf or ./resume.pdf");
   const cvBytes = fs.readFileSync(cvPath);
   const instructions = readInstructions(rt.config.instructionsPath);
