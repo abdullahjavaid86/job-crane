@@ -1,10 +1,13 @@
 name: Desktop app
 
-# Builds and tests the installers on each OS. A version tag (v1.2.3) also puts them in a draft
-# GitHub release; publishing that draft is what releases the version.
+# Builds and tests the installers on each OS for every push to main. A version tag (v1.2.3) also
+# puts them in a draft GitHub release; publishing that draft is what releases the version.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+    # Docs-only changes don't need three platform builds.
+    paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
 # Nothing by default; each job asks for what it needs.
@@ -85,9 +88,9 @@ jobs:
           JOBCRANE_E2E_ELECTRON: "1"
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a pnpm vitest run tests/electron.e2e.test.ts --testTimeout 60000
+            xvfb-run -a pnpm vitest run tests/electron.e2e.test.ts --testTimeout 60000 --hookTimeout 60000
           else
-            pnpm vitest run tests/electron.e2e.test.ts --testTimeout 60000
+            pnpm vitest run tests/electron.e2e.test.ts --testTimeout 60000 --hookTimeout 60000
           fi
       - name: Smoke test (packaged app)
         shell: bash

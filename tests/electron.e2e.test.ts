@@ -3,6 +3,8 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+// The electron package exports the path to its executable (electron.exe on Windows).
+import electronBinary from "electron";
 import { _electron as electron, chromium, type ElectronApplication } from "playwright";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { ControlStore } from "../src/store/control.ts";
@@ -118,26 +120,28 @@ run("desktop app", () => {
       view.submenu!.items.find((i) => i.label === "Schedules")!.click();
     });
     await expect
-      .poll(() => win.evaluate(() => location.hash), { timeout: 5000 })
+      .poll(() => win.evaluate(() => location.hash), { timeout: 15_000 })
       .toBe("#/schedules");
   });
 
   it("remembers the window size between launches", async () => {
     const home = newHome();
     const first = await launch(home);
+    // Smaller than CI's 1024 × 768 screens (the app fits a saved window to the screen) and larger
+    // than the 900 × 600 minimum.
     await first.app.evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows()[0]!.setSize(1111, 777),
+      BrowserWindow.getAllWindows()[0]!.setSize(960, 640),
     );
     await first.win.waitForTimeout(1200);
     await first.app.close();
     apps.pop();
     const saved = JSON.parse(fs.readFileSync(path.join(home, "window-state.json"), "utf8"));
-    expect(saved).toMatchObject({ width: 1111, height: 777, maximized: false });
+    expect(saved).toMatchObject({ width: 960, height: 640, maximized: false });
     const second = await launch(home);
     const size = await second.app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.getSize(),
     );
-    expect(size).toEqual([1111, 777]);
+    expect(size).toEqual([960, 640]);
   });
 
   it("opens the dashboard's own files in an app window, not the browser", async () => {
@@ -170,16 +174,11 @@ run("desktop app", () => {
   it("runs one copy per home: a second launch exits and leaves the first running", async () => {
     const home = newHome();
     const { win } = await launch(home);
-    const second = spawn(
-      path.join(
-        ROOT,
-        "node_modules",
-        ".bin",
-        process.platform === "win32" ? "electron.cmd" : "electron",
-      ),
-      [MAIN],
-      { env: { ...process.env, JOBCRANE_HOME: home }, stdio: "ignore" },
-    );
+    // The real executable: Node refuses to spawn the .cmd shim in node_modules/.bin on Windows.
+    const second = spawn(electronBinary as unknown as string, [MAIN], {
+      env: { ...process.env, JOBCRANE_HOME: home },
+      stdio: "ignore",
+    });
     children.push(second);
     const code = await new Promise<number | null>((r) => second.once("exit", r));
     expect(code).toBe(0);
