@@ -134,13 +134,32 @@ async function quit(app: ElectronApplication): Promise<string | null> {
     if (await Promise.race([closed, sleep(200)])) return null;
     if (record?.quitAt !== undefined && Date.now() - record.quitAt > 5000) {
       console.warn("The app quit; Chromium's helper processes lingered. Closing them.");
-      if (main.exitCode === null && main.signalCode === null) main.kill("SIGKILL");
+      await killApp(main);
       return null;
     }
   }
   const report = `${quitReport(app)}\n--- processes ---\n${processList()}`;
-  main.kill("SIGKILL");
+  await killApp(main);
   return report;
+}
+
+/**
+ * Kills the app with all its processes and waits for it to exit. Killed alone, the main process
+ * leaves Chromium's helpers writing into the home (macOS) and the dashboard server holding its
+ * database open (Windows: EPERM) while the test removes it. Playwright starts the app as a process
+ * group leader, so the group takes them all; Windows has no groups, `taskkill /T` takes the tree.
+ */
+async function killApp(main: ChildProcess): Promise<void> {
+  if (main.exitCode !== null || main.signalCode !== null || main.pid === undefined) return;
+  const exited = new Promise<void>((resolve) => main.once("exit", () => resolve()));
+  try {
+    if (process.platform === "win32")
+      execFileSync("taskkill", ["/pid", String(main.pid), "/T", "/F"], { stdio: "ignore" });
+    else process.kill(-main.pid, "SIGKILL");
+  } catch {
+    // Already gone between the check and the kill.
+  }
+  await Promise.race([exited, sleep(5000)]);
 }
 
 /** Quits inside a test: a quit that never finishes fails it with the app's own output. */
@@ -158,7 +177,9 @@ afterEach(async () => {
   }
   for (const child of children.splice(0)) child.kill();
   for (const server of servers.splice(0)) server.close();
-  for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true });
+  // Retries: a process that just exited can leave a file landing in the home for a moment.
+  for (const home of homes.splice(0))
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   if (stuck.length) throw new Error(stuck.join("\n\n"));
 });
 
@@ -217,30 +238,34 @@ run("desktop app", () => {
   it("remembers the window size between launches", async () => {
     const home = newHome();
     const first = await launch(home);
-    // Placed inside the work area and smaller than it: a resize in place on a small CI screen can
-    // push the window past the top edge, and macOS then reports it as zoomed (maximized). Above
-    // the 900 × 600 minimum.
-    const [width, height] = await first.app.evaluate(({ BrowserWindow, screen }) => {
+    // Placed inside the work area, above the 900 × 600 minimum. CI's macOS machines have screens
+    // so small (about 1024 × 677 usable) that macOS may count that window as zoomed, its form of
+    // maximized; the app must then save and restore exactly what the window reported.
+    const [width, height, zoomed] = await first.app.evaluate(async ({ BrowserWindow, screen }) => {
       const area = screen.getPrimaryDisplay().workArea;
       const w = Math.max(900, Math.min(960, area.width - 40));
       const h = Math.max(600, Math.min(640, area.height - 40));
-      BrowserWindow.getAllWindows()[0]!.setBounds({
+      const win = BrowserWindow.getAllWindows()[0]!;
+      win.setBounds({
         x: area.x + Math.floor((area.width - w) / 2),
         y: area.y + Math.floor((area.height - h) / 2),
         width: w,
         height: h,
       });
-      return [w, h];
+      await new Promise((r) => setTimeout(r, 300));
+      return [w, h, win.isMaximized()] as const;
     });
     await first.win.waitForTimeout(1200);
     await quitOrFail(first.app);
     const saved = JSON.parse(fs.readFileSync(path.join(home, "window-state.json"), "utf8"));
-    expect(saved).toMatchObject({ width, height, maximized: false });
+    expect(saved).toMatchObject({ width, height, maximized: zoomed });
     const second = await launch(home);
-    const size = await second.app.evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows()[0]!.getSize(),
-    );
-    expect(size).toEqual([width, height]);
+    const restored = await second.app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0]!;
+      return { maximized: win.isMaximized(), size: win.getSize() };
+    });
+    expect(restored.maximized).toBe(zoomed);
+    if (!zoomed) expect(restored.size).toEqual([width, height]);
   });
 
   it("opens the dashboard's own files in an app window, not the browser", async () => {
