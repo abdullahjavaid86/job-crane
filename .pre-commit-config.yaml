@@ -1,3 +1,5 @@
+# Install once per clone: `prek install` (sets up both hooks below).
+default_install_hook_types: [pre-commit, pre-push]
 repos:
   - repo: local
     hooks:
@@ -6,3 +8,11 @@ repos:
         entry: pnpm check
         language: system
         pass_filenames: false
+        stages: [pre-commit]
+      - id: ci-green
+        name: main only gets commits that passed CI on all three systems
+        entry: node scripts/ci-gate.mjs
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]

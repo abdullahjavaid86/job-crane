@@ -1,11 +1,12 @@
 name: Desktop app
 
-# Builds and tests the installers on each OS for every push to main. When package.json has a
-# version with no release yet, the installers are published as that release (tag v<version>);
-# installed apps then update to it. See docs/versioning.md.
+# Builds and tests the installers on each OS for every push to any branch, so a change is proven on
+# a branch before it reaches main (the pre-push hook, scripts/ci-gate.mjs, enforces that). On main,
+# when package.json has a version with no release yet, the installers are published as that release
+# (tag v<version>); installed apps then update to it. See docs/versioning.md.
 on:
   push:
-    branches: [main]
+    branches: ["**"]
     # Docs-only changes don't need three platform builds.
     paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:

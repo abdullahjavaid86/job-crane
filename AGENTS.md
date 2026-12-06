@@ -39,6 +39,10 @@ following `docs/versioning.md` (MAJOR breaks, MINOR adds, PATCH fixes).
 - pnpm only; pin exact versions; look up the current version before adding a dependency, and justify
   every new one. Prefer Node built-ins.
 - Never push to `main`; feature branches and PRs. Commit only when asked.
+- A commit reaches `main` only after the "Desktop app" workflow passed on macOS, Windows and Linux
+  for that exact commit on a branch (every branch push runs it). Local checks on one machine are
+  not enough. The pre-push hook (`scripts/ci-gate.mjs`, installed by `prek install`) refuses
+  anything else, except docs-only changes. Merge with `--ff-only` so `main` gets the tested commit.
 - Never commit secrets (`.env`, `data/`, `cv.pdf` are gitignored).
 - Never `rm -rf`; use `trash`.
 - Validate at boundaries with zod; keep the dashboard `guard()` on every route; every new `/api`

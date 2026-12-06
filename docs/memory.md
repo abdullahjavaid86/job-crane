@@ -95,7 +95,7 @@ once in the bot's browser; also a dashboard run from Settings → Job sites; nev
   - Windows is x64 only: `@napi-rs/canvas`, which pdf.js needs, has no win32-arm64 build.
   - Checks: `tests/electron.e2e.test.ts` (dev build, Playwright, `JOBCRANE_E2E_ELECTRON=1`) and
     `scripts/smoke-app.mjs` (packaged app over HTTP; Playwright cannot drive it with inspect off).
-    CI: `.github/workflows/desktop.yml` builds and tests on every push to `main` and publishes
+    CI: `.github/workflows/desktop.yml` builds and tests on every branch push; on `main` it publishes
     release `v<version>` when that version has no release yet (pre-release for `x.y.z-beta.N`).
 
 ## Data (`data/` in the app home, gitignored; override with `JOBCRANE_DATA_DIR`)
@@ -184,6 +184,9 @@ interface (`src/llm/types.ts`). Run settings (Settings page) choose provider and
 - Desktop drag areas (`-webkit-app-region: drag`) are only the empty `::before` strips at the top of
   the sidebar and page. Never make an element with controls inside draggable and punch `no-drag`
   holes: Electron updates the holes late after scrolling, and clicks move the window instead.
+- App tests quit the app only through `quit()` / `quitOrFail()` in `tests/electron.e2e.test.ts`,
+  never a bare `app.close()`: on CI's macOS machines Chromium's helper processes never exit, and
+  `app.close()` waits for them without limit.
 - `findCv` looks for `cv.pdf`, `resume.pdf`, `CV.pdf`, `Resume.pdf` in the project folder, in that order.
 - Background tabs get throttled timers: the 8 s summary poll can slow to once a minute, which is why
   the session heartbeat expiry is 3 minutes.
