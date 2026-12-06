@@ -8,6 +8,8 @@ import electronBinary from "electron";
 import { _electron as electron, chromium, type ElectronApplication } from "playwright";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { ControlStore } from "../src/store/control.ts";
+import { StateStore } from "../src/store/state.ts";
+import { job } from "./helpers.ts";
 
 /**
  * The desktop app, end to end, against the compiled build (`pnpm build` first). Slow and needs a
@@ -419,5 +421,47 @@ run("desktop app", () => {
     await expect
       .poll(() => app.evaluate(() => (globalThis as { opened?: string[] }).opened))
       .toEqual(["https://jobcrane.cranedev.io/"]);
+  });
+
+  it("overview: shows five waiting items and scrolls for the rest, without stretching the top", async () => {
+    const home = newHome();
+    await makePdf(path.join(home, "cv.pdf"));
+    const store = new StateStore(path.join(home, "data"));
+    const jobs = Array.from({ length: 10 }, (_, i) => job({ id: `t:${i}`, title: `Job ${i}` }));
+    store.upsertJobs(jobs);
+    for (const [i, j] of jobs.entries())
+      store.recordApplication({
+        jobId: j.id,
+        status: "needs_manual",
+        at: new Date(Date.now() - i * 60_000).toISOString(),
+        method: "auto",
+        // Notes of different lengths: items differ in height.
+        notes:
+          i % 2 ? "Bot check." : "Clicked submit but no confirmation text was detected. ".repeat(4),
+        screenshot: null,
+        coverLetterPath: null,
+      });
+    store.close();
+    const { win } = await launch(home);
+    const list = win.locator("[data-max-items]");
+    await expect.poll(() => list.locator(".item").count(), { timeout: 15_000 }).toBe(10);
+    const layout = () =>
+      win.evaluate(() => {
+        const el = document.querySelector<HTMLElement>("[data-max-items]")!;
+        const box = el.getBoundingClientRect();
+        return {
+          fullyVisible: [...el.children].filter((c) => {
+            const b = c.getBoundingClientRect();
+            return b.top >= box.top - 1 && b.bottom <= box.bottom + 1;
+          }).length,
+          scrolls: el.scrollHeight > el.clientHeight,
+          funnel: Math.round(document.querySelector(".funnel")!.getBoundingClientRect().height),
+        };
+      });
+    await expect
+      .poll(layout, { timeout: 10_000 })
+      .toMatchObject({ fullyVisible: 5, scrolls: true });
+    // The top row keeps its own height (400 px minimum, the window's spare height at most).
+    expect((await layout()).funnel).toBeLessThan(700);
   });
 });

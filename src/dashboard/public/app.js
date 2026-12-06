@@ -713,7 +713,7 @@ async function viewOverview(view) {
     </div>
     <div class="panel">
       <div class="panel-head"><h2>Waiting on you</h2>${open.length ? `<span class="muted small">${open.length} open</span>` : ""}</div>
-      <div class="list">${open.length ? open.map(applicationItem).join("") : `<div class="empty">Nothing waiting on you. Queued jobs are on the <a href="#/jobs">Jobs</a> page.</div>`}</div>
+      <div class="list" data-max-items="5">${open.length ? open.map(applicationItem).join("") : `<div class="empty">Nothing waiting on you. Queued jobs are on the <a href="#/jobs">Jobs</a> page.</div>`}</div>
     </div>
     <div class="stack">
       <div class="panel">
@@ -734,7 +734,42 @@ async function viewOverview(view) {
     </div>
   </div>`;
   startFunnel($("#funnel-canvas"), stages);
+  capLists(view);
 }
+
+/**
+ * Lists marked data-max-items show that many items and scroll for the rest. Items differ in
+ * height, so the cap is measured where the next item starts, again whenever the width changes.
+ */
+let listObserver = null;
+function capLists(root) {
+  listObserver?.disconnect();
+  const lists = $$("[data-max-items]", root);
+  const fit = () => {
+    for (const list of lists) {
+      const next = list.children[Number(list.dataset.maxItems)];
+      list.classList.toggle("capped", Boolean(next));
+      list.style.maxHeight = next ? `${next.offsetTop - list.offsetTop}px` : "";
+      markListEnd(list);
+    }
+  };
+  listObserver = new ResizeObserver(fit);
+  for (const list of lists) listObserver.observe(list.parentElement);
+  fit();
+}
+
+/** The fade under a capped list shows only while there is more below. */
+function markListEnd(list) {
+  list.classList.toggle("at-end", list.scrollTop + list.clientHeight >= list.scrollHeight - 2);
+}
+// Scroll events don't bubble: one capturing listener serves every capped list.
+document.addEventListener(
+  "scroll",
+  (e) => {
+    if (e.target instanceof Element && e.target.matches(".list.capped")) markListEnd(e.target);
+  },
+  true,
+);
 
 function applicationItem(a) {
   const actions = [

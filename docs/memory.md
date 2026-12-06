@@ -159,6 +159,9 @@ interface (`src/llm/types.ts`). Run settings (Settings page) choose provider and
   whose words say what happens (Upload CV, Save…, Stop, Run now) keep their text.
 - Switching pages starts at the top (`route()`); scrolls that happen on arrival are instant, since
   a smooth scroll still running carries into the next page.
+- Long lists cap with `data-max-items="N"` (`capLists()` in `app.js`): N items show, the rest
+  scroll inside the panel. Overview's grid rows are `minmax(400px, 1fr) auto`, so a long bottom
+  row never stretches the funnel row above it.
 - Feature work: spec → plan → tasks with checkboxes (see `AGENTS.md`). Milestones: `docs/roadmap.md`.
 
 ## Gotchas

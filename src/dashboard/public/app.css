@@ -612,7 +612,9 @@ legend {
 .overview {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(320px, 1fr);
-  grid-template-rows: minmax(400px, 1.2fr) minmax(0, 1fr);
+  /* The top row takes spare height; the bottom row is as tall as its lists and never pushes the
+     top row taller. */
+  grid-template-rows: minmax(400px, 1fr) auto;
   gap: var(--gap);
   min-height: calc(100dvh - 2 * var(--main-pad));
 }
@@ -704,6 +706,17 @@ legend {
 .list {
   display: grid;
   gap: 0;
+}
+/* A capped list (data-max-items) scrolls inside its panel; the fade at the bottom shows there is
+   more. */
+.list.capped {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 6px;
+  margin-right: -6px;
+}
+.list.capped:not(.at-end) {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
 }
 .item {
   display: grid;
