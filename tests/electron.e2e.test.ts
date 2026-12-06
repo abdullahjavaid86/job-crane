@@ -187,21 +187,31 @@ run("desktop app", () => {
   it("remembers the window size between launches", async () => {
     const home = newHome();
     const first = await launch(home);
-    // Smaller than CI's 1024 × 768 screens (the app fits a saved window to the screen) and larger
-    // than the 900 × 600 minimum.
-    await first.app.evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows()[0]!.setSize(960, 640),
-    );
+    // Placed inside the work area and smaller than it: a resize in place on a small CI screen can
+    // push the window past the top edge, and macOS then reports it as zoomed (maximized). Above
+    // the 900 × 600 minimum.
+    const [width, height] = await first.app.evaluate(({ BrowserWindow, screen }) => {
+      const area = screen.getPrimaryDisplay().workArea;
+      const w = Math.max(900, Math.min(960, area.width - 40));
+      const h = Math.max(600, Math.min(640, area.height - 40));
+      BrowserWindow.getAllWindows()[0]!.setBounds({
+        x: area.x + Math.floor((area.width - w) / 2),
+        y: area.y + Math.floor((area.height - h) / 2),
+        width: w,
+        height: h,
+      });
+      return [w, h];
+    });
     await first.win.waitForTimeout(1200);
     await first.app.close();
     apps.pop();
     const saved = JSON.parse(fs.readFileSync(path.join(home, "window-state.json"), "utf8"));
-    expect(saved).toMatchObject({ width: 960, height: 640, maximized: false });
+    expect(saved).toMatchObject({ width, height, maximized: false });
     const second = await launch(home);
     const size = await second.app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.getSize(),
     );
-    expect(size).toEqual([960, 640]);
+    expect(size).toEqual([width, height]);
   });
 
   it("opens the dashboard's own files in an app window, not the browser", async () => {
