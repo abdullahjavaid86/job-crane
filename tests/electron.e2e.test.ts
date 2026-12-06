@@ -134,13 +134,30 @@ async function quit(app: ElectronApplication): Promise<string | null> {
     if (await Promise.race([closed, sleep(200)])) return null;
     if (record?.quitAt !== undefined && Date.now() - record.quitAt > 5000) {
       console.warn("The app quit; Chromium's helper processes lingered. Closing them.");
-      if (main.exitCode === null && main.signalCode === null) main.kill("SIGKILL");
+      await killApp(main);
       return null;
     }
   }
   const report = `${quitReport(app)}\n--- processes ---\n${processList()}`;
-  main.kill("SIGKILL");
+  await killApp(main);
   return report;
+}
+
+/**
+ * Kills the app with all its processes and waits for it to exit. Playwright starts it as a process
+ * group leader (except on Windows), so the group takes Chromium's helpers with it: killed alone,
+ * the main process leaves them writing into the home while the test removes it.
+ */
+async function killApp(main: ChildProcess): Promise<void> {
+  if (main.exitCode !== null || main.signalCode !== null) return;
+  const exited = new Promise<void>((resolve) => main.once("exit", () => resolve()));
+  try {
+    if (process.platform === "win32" || main.pid === undefined) main.kill("SIGKILL");
+    else process.kill(-main.pid, "SIGKILL");
+  } catch {
+    // Already gone between the check and the kill.
+  }
+  await Promise.race([exited, sleep(5000)]);
 }
 
 /** Quits inside a test: a quit that never finishes fails it with the app's own output. */
@@ -158,7 +175,9 @@ afterEach(async () => {
   }
   for (const child of children.splice(0)) child.kill();
   for (const server of servers.splice(0)) server.close();
-  for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true });
+  // Retries: a process that just exited can leave a file landing in the home for a moment.
+  for (const home of homes.splice(0))
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   if (stuck.length) throw new Error(stuck.join("\n\n"));
 });
 
