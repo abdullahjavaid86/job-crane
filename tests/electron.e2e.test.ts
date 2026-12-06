@@ -132,7 +132,7 @@ async function quit(app: ElectronApplication): Promise<string | null> {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     if (await Promise.race([closed, sleep(200)])) return null;
-    if (record?.quitAt !== undefined && Date.now() - record.quitAt > 5000) {
+    if (record?.quitAt !== undefined && Date.now() - record.quitAt >= 0) {
       console.warn("The app quit; Chromium's helper processes lingered. Closing them.");
       await killApp(main);
       return null;
