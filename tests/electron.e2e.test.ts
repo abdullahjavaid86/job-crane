@@ -144,15 +144,17 @@ async function quit(app: ElectronApplication): Promise<string | null> {
 }
 
 /**
- * Kills the app with all its processes and waits for it to exit. Playwright starts it as a process
- * group leader (except on Windows), so the group takes Chromium's helpers with it: killed alone,
- * the main process leaves them writing into the home while the test removes it.
+ * Kills the app with all its processes and waits for it to exit. Killed alone, the main process
+ * leaves Chromium's helpers writing into the home (macOS) and the dashboard server holding its
+ * database open (Windows: EPERM) while the test removes it. Playwright starts the app as a process
+ * group leader, so the group takes them all; Windows has no groups, `taskkill /T` takes the tree.
  */
 async function killApp(main: ChildProcess): Promise<void> {
-  if (main.exitCode !== null || main.signalCode !== null) return;
+  if (main.exitCode !== null || main.signalCode !== null || main.pid === undefined) return;
   const exited = new Promise<void>((resolve) => main.once("exit", () => resolve()));
   try {
-    if (process.platform === "win32" || main.pid === undefined) main.kill("SIGKILL");
+    if (process.platform === "win32")
+      execFileSync("taskkill", ["/pid", String(main.pid), "/T", "/F"], { stdio: "ignore" });
     else process.kill(-main.pid, "SIGKILL");
   } catch {
     // Already gone between the check and the kill.
