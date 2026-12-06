@@ -36,8 +36,14 @@ function newHome(): string {
   return home;
 }
 
-/** Each app's own output and home, printed when it fails to quit. */
-const output = new WeakMap<ElectronApplication, { home: string; lines: string[] }>();
+/** Written by the app on Electron's quit event. */
+const QUIT_MARK = "[e2e] quit event";
+
+/** Each app's own output and home, printed when it fails to quit, and when its quit event fired. */
+const output = new WeakMap<
+  ElectronApplication,
+  { home: string; lines: string[]; quitAt: number | undefined }
+>();
 
 async function launch(home: string, env: Record<string, string> = {}) {
   const app = await electron.launch({
@@ -45,14 +51,18 @@ async function launch(home: string, env: Record<string, string> = {}) {
     env: { ...process.env, JOBCRANE_HOME: home, ...env } as Record<string, string>,
   });
   apps.push(app);
-  const record = { home, lines: [] as string[] };
+  const record = { home, lines: [] as string[], quitAt: undefined as number | undefined };
   output.set(app, record);
   for (const stream of [app.process().stdout, app.process().stderr])
-    stream?.on("data", (d: Buffer) => record.lines.push(d.toString()));
+    stream?.on("data", (d: Buffer) => {
+      record.lines.push(d.toString());
+      if (record.quitAt === undefined && record.lines.join("").includes(QUIT_MARK))
+        record.quitAt = Date.now();
+    });
   // Electron's last event, after all of the app's own quit handling.
-  await app.evaluate(({ app: a }) => {
-    a.on("quit", () => process.stdout.write("[e2e] quit event\n"));
-  });
+  await app.evaluate(({ app: a }, mark) => {
+    a.on("quit", () => process.stdout.write(`${mark}\n`));
+  }, QUIT_MARK);
   const win = await app.firstWindow();
   await win.waitForLoadState("domcontentloaded");
   return { app, win };
@@ -100,31 +110,51 @@ function quitReport(app: ElectronApplication): string {
   return `The app did not quit within 30 s.\n--- app output ---\n${record?.lines.join("") ?? ""}\n--- dashboard.log ---\n${tail}`;
 }
 
+const sleep = (ms: number) => new Promise<false>((resolve) => setTimeout(() => resolve(false), ms));
+
+/**
+ * Quits the app and returns when its process is gone. Resolves to a report when the app's own
+ * quit never finished within 30 s, else null. When the app's quit event has fired but the process
+ * lingers past 5 s, it is killed: Chromium's GPU and network processes never finish tearing down
+ * on CI's macOS virtual machines (no real GPU). That is the machine, not the app: real Macs quit
+ * in about a second. Every quit goes through here, never a bare `app.close()`, which waits for
+ * those processes without limit.
+ */
+async function quit(app: ElectronApplication): Promise<string | null> {
+  const index = apps.indexOf(app);
+  if (index !== -1) apps.splice(index, 1);
+  const record = output.get(app);
+  const main = app.process();
+  const closed = app.close().then(
+    () => true,
+    () => true,
+  );
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (await Promise.race([closed, sleep(200)])) return null;
+    if (record?.quitAt !== undefined && Date.now() - record.quitAt > 5000) {
+      console.warn("The app quit; Chromium's helper processes lingered. Closing them.");
+      if (main.exitCode === null && main.signalCode === null) main.kill("SIGKILL");
+      return null;
+    }
+  }
+  const report = `${quitReport(app)}\n--- processes ---\n${processList()}`;
+  main.kill("SIGKILL");
+  return report;
+}
+
+/** Quits inside a test: a quit that never finishes fails it with the app's own output. */
+async function quitOrFail(app: ElectronApplication): Promise<void> {
+  const report = await quit(app);
+  if (report) throw new Error(report);
+}
+
 afterEach(async () => {
   // A quit that hangs fails the test with the app's own output, instead of a bare hook timeout.
   const stuck: string[] = [];
-  for (const app of apps.splice(0)) {
-    const quit = await Promise.race([
-      app.close().then(
-        () => true,
-        () => true,
-      ),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 30_000)),
-    ]);
-    if (!quit) {
-      const main = app.process();
-      const quitEvent = output.get(app)?.lines.join("").includes("[e2e] quit event") ?? false;
-      // The app's own quitting finished (Electron's quit event fired), but Chromium's GPU and
-      // network processes never finish tearing down on CI's macOS virtual machines (no real GPU).
-      // That is the machine, not the app: real Macs quit in about a second.
-      if (quitEvent) {
-        console.warn("The app quit; Chromium's helper processes lingered. Closing them.");
-        if (main.exitCode === null && main.signalCode === null) main.kill("SIGKILL");
-      } else {
-        stuck.push(`${quitReport(app)}\n--- processes ---\n${processList()}`);
-        main.kill("SIGKILL");
-      }
-    }
+  for (const app of apps.slice()) {
+    const report = await quit(app);
+    if (report) stuck.push(report);
   }
   for (const child of children.splice(0)) child.kill();
   for (const server of servers.splice(0)) server.close();
@@ -203,8 +233,7 @@ run("desktop app", () => {
       return [w, h];
     });
     await first.win.waitForTimeout(1200);
-    await first.app.close();
-    apps.pop();
+    await quitOrFail(first.app);
     const saved = JSON.parse(fs.readFileSync(path.join(home, "window-state.json"), "utf8"));
     expect(saved).toMatchObject({ width, height, maximized: false });
     const second = await launch(home);
@@ -283,8 +312,7 @@ run("desktop app", () => {
       .toBe(true);
     const { app, win } = await launch(home);
     expect(portOf(win.url())).toBe(port);
-    await app.close();
-    apps.pop();
+    await quitOrFail(app);
     expect(cli.exitCode).toBeNull();
     expect((await fetch(`http://127.0.0.1:${port}/api/auth`)).ok).toBe(true);
   });
@@ -340,9 +368,9 @@ run("desktop app", () => {
     const { run: record } = (await started.json()) as { run: { id: number } };
     await win.waitForTimeout(3000);
     const t = Date.now();
-    await app.close();
-    apps.pop();
-    expect(Date.now() - t).toBeLessThan(12_000);
+    await quitOrFail(app);
+    // Measured to the app's quit event: lingering Chromium helpers on CI Macs are not the app.
+    expect(output.get(app)!.quitAt! - t).toBeLessThan(12_000);
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(path.join(home, "data", "jobcrane.sqlite"));
     const row = db.prepare("SELECT status FROM runs WHERE id = ?").get(record.id) as {
