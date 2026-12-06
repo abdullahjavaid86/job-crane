@@ -669,6 +669,10 @@ legend {
   margin-top: 6px;
   max-width: 44ch;
 }
+/* Wide cards (set by startFunnel): the text keeps to the left half, the funnel has the right. */
+.funnel.side .funnel-caption {
+  right: 52%;
+}
 .legend {
   display: grid;
   gap: 2px;
@@ -707,16 +711,16 @@ legend {
   display: grid;
   gap: 0;
 }
-/* A capped list (data-max-items) scrolls inside its panel; the fade at the bottom shows there is
-   more. */
-.list.capped {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-right: 6px;
-  margin-right: -6px;
+/* Newer / count / older in a panel's head (cursor paging; .pager is the numbered one). */
+.cursor-pager {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
-.list.capped:not(.at-end) {
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+.pager-count {
+  min-width: 7ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .item {
   display: grid;

@@ -25,7 +25,7 @@ import { describeBrowser, profileBrowser } from "../browserChoice.ts";
 import { applyLlmPatch, applyStoredKey, maskLlmSettings } from "../llm/keySetting.ts";
 import { applySourcePatch, LoginSite, maskSourceSettings } from "../sources/settings.ts";
 import { Appearance, ScheduleInput, type ControlStore } from "../store/control.ts";
-import { MatchQuery, type StateStore } from "../store/state.ts";
+import { decodeCursor, encodeCursor, MatchQuery, type StateStore } from "../store/state.ts";
 import { ApplicationStatus, Criteria, DEFAULT_CRITERIA, type Job, type Profile } from "../types.ts";
 
 export interface DashboardOptions {
@@ -268,6 +268,19 @@ const MatchPage = MatchQuery.omit({ limit: true, offset: true }).extend({
 });
 
 const AppearanceBody = z.object({ appearance: Appearance }).strict();
+const CursorParam = z.string().transform((text, ctx) => {
+  const cursor = decodeCursor(text);
+  if (!cursor) ctx.addIssue({ code: "custom", message: "not a valid cursor" });
+  return cursor ?? z.NEVER;
+});
+const ApplicationsPageQuery = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(50).default(3),
+    after: CursorParam.optional(),
+    before: CursorParam.optional(),
+  })
+  .strict()
+  .refine((q) => !(q.after && q.before), "use after or before, not both");
 const NoteBody = z.object({ body: z.string().trim().min(1).max(5000) });
 
 /** Query parameters with empty values dropped, so "?source=" means "any board". */
@@ -548,25 +561,38 @@ function routes(opts: DashboardOptions, sec: Security): Route[] {
     [
       "GET",
       /^\/api\/applications$/,
-      () =>
-        store.listApplications().map((a) => {
-          const j = store.getJob(a.jobId);
-          return {
-            jobId: a.jobId,
-            status: a.status,
-            at: a.at,
-            method: a.method,
-            notes: a.notes,
-            screenshot: a.screenshot,
-            coverLetterPath: a.coverLetterPath,
-            cvUrl: tailoredCvUrl(a.jobId),
-            title: j?.title ?? a.jobId,
-            company: j?.company ?? "",
-            source: j?.source ?? "",
-            url: j?.applyUrl ?? j?.url ?? "",
-            score: store.getMatch(a.jobId)?.score ?? null,
-          };
-        }),
+      // Open applications (waiting on the user), a page at a time with cursors.
+      ({ url }) => {
+        const q = parse(ApplicationsPageQuery, queryParams(url));
+        const page = store.openApplicationsPage({
+          limit: q.limit,
+          ...(q.after ? { after: q.after } : {}),
+          ...(q.before ? { before: q.before } : {}),
+        });
+        return {
+          total: page.total,
+          next: page.next && encodeCursor(page.next),
+          prev: page.prev && encodeCursor(page.prev),
+          items: page.items.map((a) => {
+            const j = store.getJob(a.jobId);
+            return {
+              jobId: a.jobId,
+              status: a.status,
+              at: a.at,
+              method: a.method,
+              notes: a.notes,
+              screenshot: a.screenshot,
+              coverLetterPath: a.coverLetterPath,
+              cvUrl: tailoredCvUrl(a.jobId),
+              title: j?.title ?? a.jobId,
+              company: j?.company ?? "",
+              source: j?.source ?? "",
+              url: j?.applyUrl ?? j?.url ?? "",
+              score: store.getMatch(a.jobId)?.score ?? null,
+            };
+          }),
+        };
+      },
     ],
     [
       "GET",

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { MatchQuery, StateStore } from "../src/store/state.ts";
+import { decodeCursor, encodeCursor, MatchQuery, StateStore } from "../src/store/state.ts";
 import type { MatchResult } from "../src/types.ts";
 import { job } from "./helpers.ts";
 
@@ -352,5 +352,66 @@ describe("notes", () => {
     const s = open(tmp());
     expect(s.addNote("missing", "hello")).toBeUndefined();
     expect(s.listNotes("missing")).toEqual([]);
+  });
+});
+
+const minuteAt = (m: number) => new Date(Date.UTC(2026, 11, 6, 12, m)).toISOString();
+// 7 open applications (two share a time) and 2 resolved ones, which never appear.
+const seedOpen = () => {
+  const s = open(tmp());
+  const jobs = Array.from({ length: 9 }, (_, i) => job({ id: `j${i}` }));
+  s.upsertJobs(jobs);
+  const rows: Array<[string, string, number]> = [
+    ["j0", "needs_manual", 10],
+    ["j1", "login_required", 9],
+    ["j2", "failed", 8],
+    ["j3", "needs_manual", 8],
+    ["j4", "needs_manual", 7],
+    ["j5", "applied", 6],
+    ["j6", "needs_manual", 5],
+    ["j7", "skipped", 4],
+    ["j8", "needs_manual", 3],
+  ];
+  for (const [jobId, status, m] of rows)
+    s.recordApplication({
+      jobId,
+      status: status as "needs_manual",
+      at: minuteAt(m),
+      method: "auto",
+      notes: "",
+      screenshot: null,
+      coverLetterPath: null,
+    });
+  return s;
+};
+
+describe("openApplicationsPage", () => {
+  it("pages open applications newest first, ties broken by job id, forward and back", () => {
+    const s = seedOpen();
+    const p1 = s.openApplicationsPage({ limit: 3 });
+    expect(ids(p1)).toEqual(["j0", "j1", "j3"]);
+    expect(p1.total).toBe(7);
+    expect(p1.prev).toBeNull();
+    const p2 = s.openApplicationsPage({ limit: 3, after: p1.next! });
+    expect(ids(p2)).toEqual(["j2", "j4", "j6"]);
+    const p3 = s.openApplicationsPage({ limit: 3, after: p2.next! });
+    expect(ids(p3)).toEqual(["j8"]);
+    expect(p3.next).toBeNull();
+    expect(ids(s.openApplicationsPage({ limit: 3, before: p3.prev! }))).toEqual(["j2", "j4", "j6"]);
+    const back = s.openApplicationsPage({ limit: 3, before: p2.prev! });
+    expect(ids(back)).toEqual(["j0", "j1", "j3"]);
+    expect(back.prev).toBeNull();
+  });
+
+  it("is empty with no open applications", () => {
+    const page = open(tmp()).openApplicationsPage({ limit: 3 });
+    expect(page).toEqual({ items: [], total: 0, next: null, prev: null });
+  });
+
+  it("round-trips cursors and rejects anything else", () => {
+    const c = { at: "2026-12-06T12:00:00.000Z", jobId: "linkedin:1" };
+    expect(decodeCursor(encodeCursor(c))).toEqual(c);
+    expect(decodeCursor("not-a-cursor")).toBeNull();
+    expect(decodeCursor(Buffer.from('{"at":5}').toString("base64url"))).toBeNull();
   });
 });

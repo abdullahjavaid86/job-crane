@@ -423,7 +423,7 @@ run("desktop app", () => {
       .toEqual(["https://jobcrane.cranedev.io/"]);
   });
 
-  it("overview: shows five waiting items and scrolls for the rest, without stretching the top", async () => {
+  it("overview: pages the waiting list three at a time, without stretching the top", async () => {
     const home = newHome();
     await makePdf(path.join(home, "cv.pdf"));
     const store = new StateStore(path.join(home, "data"));
@@ -443,25 +443,29 @@ run("desktop app", () => {
       });
     store.close();
     const { win } = await launch(home);
-    const list = win.locator("[data-max-items]");
-    await expect.poll(() => list.locator(".item").count(), { timeout: 15_000 }).toBe(10);
-    const layout = () =>
-      win.evaluate(() => {
-        const el = document.querySelector<HTMLElement>("[data-max-items]")!;
-        const box = el.getBoundingClientRect();
-        return {
-          fullyVisible: [...el.children].filter((c) => {
-            const b = c.getBoundingClientRect();
-            return b.top >= box.top - 1 && b.bottom <= box.bottom + 1;
-          }).length,
-          scrolls: el.scrollHeight > el.clientHeight,
-          funnel: Math.round(document.querySelector(".funnel")!.getBoundingClientRect().height),
-        };
-      });
+    const panel = win.locator("#waiting");
+    const shown = async () => ({
+      titles: await panel.locator(".item-title").allTextContents(),
+      count: (await panel.locator(".pager-count").textContent())?.trim(),
+    });
     await expect
-      .poll(layout, { timeout: 10_000 })
-      .toMatchObject({ fullyVisible: 5, scrolls: true });
+      .poll(shown, { timeout: 15_000 })
+      .toEqual({ titles: ["Job 0", "Job 1", "Job 2"], count: "1–3 of 10" });
+    const older = panel.locator('[data-waiting-page="next"]');
+    const newer = panel.locator('[data-waiting-page="prev"]');
+    expect(await newer.isDisabled()).toBe(true);
+    await older.click();
+    await expect.poll(shown).toEqual({ titles: ["Job 3", "Job 4", "Job 5"], count: "4–6 of 10" });
+    await older.click();
+    await older.click();
+    await expect.poll(shown).toEqual({ titles: ["Job 9"], count: "10 of 10" });
+    expect(await older.isDisabled()).toBe(true);
+    await newer.click();
+    await expect.poll(shown).toEqual({ titles: ["Job 6", "Job 7", "Job 8"], count: "7–9 of 10" });
     // The top row keeps its own height (400 px minimum, the window's spare height at most).
-    expect((await layout()).funnel).toBeLessThan(700);
+    const funnel = await win.evaluate(() =>
+      Math.round(document.querySelector(".funnel")!.getBoundingClientRect().height),
+    );
+    expect(funnel).toBeLessThan(700);
   });
 });

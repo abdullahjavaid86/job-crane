@@ -1,6 +1,6 @@
 {
   "name": "jobcrane",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "private": true,
   "description": "CLI agent that reads your CV, finds remote jobs across portals, scores them with Claude, and applies.",
   "homepage": "https://jobcrane.cranedev.io",

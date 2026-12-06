@@ -260,10 +260,18 @@ describe("jobs and applications", () => {
     expect((await fetch(`${base()}/api/jobs/zzz/notes`)).status).toBe(404);
     expect((await send("DELETE", "/api/notes/abc", {})).status).toBe(404);
   });
-  it("lists applications joined with job info", async () => {
-    const a = await getJson<Array<Record<string, unknown>>>("/api/applications");
-    expect(a[0]).toMatchObject({ jobId: "a", title: "A", status: "login_required", score: 90 });
-    expect(a[0]!.cvUrl).toMatch(/^\/api\/file\?path=.*Ada-Khan-CV\.pdf$/);
+  it("lists open applications joined with job info", async () => {
+    const page = await getJson<{ items: Array<Record<string, unknown>>; total: number }>(
+      "/api/applications",
+    );
+    expect(page.total).toBe(1);
+    expect(page.items[0]).toMatchObject({
+      jobId: "a",
+      title: "A",
+      status: "login_required",
+      score: 90,
+    });
+    expect(page.items[0]!.cvUrl).toMatch(/^\/api\/file\?path=.*Ada-Khan-CV\.pdf$/);
   });
   it("serves screenshots and CVs only from the data directory", async () => {
     const png = await file(path.join(dir, "screenshots", "a.png"));
@@ -674,5 +682,50 @@ describe("sign-in runs", () => {
         { site: "yc", label: "Y Combinator", status: null },
       ]),
     });
+  });
+});
+
+// Last: it adds jobs and applications that the tests above don't expect.
+describe("open applications, paged", () => {
+  type Page = {
+    items: Array<{ jobId: string }>;
+    total: number;
+    next: string | null;
+    prev: string | null;
+  };
+  it("pages three at a time with cursors, forward and back", async () => {
+    store.upsertJobs(Array.from({ length: 6 }, (_, i) => job({ id: `p${i}`, title: `P${i}` })));
+    for (let i = 0; i < 6; i++)
+      store.recordApplication({
+        jobId: `p${i}`,
+        status: "needs_manual",
+        at: new Date(Date.UTC(2030, 0, 1, 0, 10 - i)).toISOString(),
+        method: "auto",
+        notes: "",
+        screenshot: null,
+        coverLetterPath: null,
+      });
+    const ids = (p: Page) => p.items.map((a) => a.jobId);
+    const first = await getJson<Page>("/api/applications");
+    expect(ids(first)).toEqual(["p0", "p1", "p2"]);
+    // Six: "a" was marked applied by a test above, so it is no longer waiting.
+    expect(first.total).toBe(6);
+    expect(first.prev).toBeNull();
+    const second = await getJson<Page>(`/api/applications?after=${first.next}`);
+    expect(ids(second)).toEqual(["p3", "p4", "p5"]);
+    expect(second.next).toBeNull();
+    const back = await getJson<Page>(`/api/applications?before=${second.prev}`);
+    expect(ids(back)).toEqual(["p0", "p1", "p2"]);
+    expect(ids(await getJson<Page>("/api/applications?limit=5"))).toHaveLength(5);
+  });
+  it("rejects a bad cursor, both directions at once, and limits out of range", async () => {
+    const first = await getJson<Page>("/api/applications");
+    for (const q of [
+      "after=nope",
+      `after=${first.next}&before=${first.next}`,
+      "limit=0",
+      "limit=51",
+    ])
+      expect((await fetch(`${base()}/api/applications?${q}`)).status).toBe(400);
   });
 });

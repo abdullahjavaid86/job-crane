@@ -356,11 +356,24 @@ function drawFunnel(t) {
   ctx.clearRect(0, 0, w, h);
   const dark = isDark();
   ctx.globalCompositeOperation = dark ? "lighter" : "source-over";
-  // Fit the funnel into the space above the caption so the two never overlap.
-  const room = funnel.room || h;
-  const S = Math.min(w * 0.28, room * 0.31);
-  const cx = w > 720 ? w * 0.62 : w * 0.5;
-  const cy = 22 + room * 0.52;
+  // Side by side, the funnel fills the right half (the caption keeps to the left 48%); stacked, it
+  // fits the space above the caption. Either way the two never overlap.
+  let S;
+  let cx;
+  let cy;
+  if (funnel.side) {
+    // The tilted top rim rises about 1.3 S above the centre and the tip ends about 1 S below:
+    // centre a little low so both stay inside the card.
+    const half = w / 2;
+    S = Math.min(half * 0.4, h * 0.32);
+    cx = half + half / 2;
+    cy = h * 0.5 + S * 0.2;
+  } else {
+    const room = funnel.room || h;
+    S = Math.min(w * 0.28, room * 0.31);
+    cx = w * 0.5;
+    cy = 22 + room * 0.52;
+  }
   const yaw = funnel.yaw + funnel.px * 0.5;
   const pitch = 0.42 + funnel.py * 0.18;
   const cosY = Math.cos(yaw);
@@ -427,6 +440,9 @@ function startFunnel(canvas, stages) {
     const r = canvas.getBoundingClientRect();
     funnel.w = r.width;
     funnel.h = r.height;
+    // Wide cards: text on the left, the funnel large on the right. Narrow: funnel above the text.
+    funnel.side = r.width >= 560;
+    canvas.parentElement.classList.toggle("side", funnel.side);
     const caption = canvas.parentElement.querySelector(".funnel-caption");
     funnel.room = Math.max(160, r.height - (caption ? caption.offsetHeight + 34 : 0) - 18);
     canvas.width = Math.round(r.width * dpr);
@@ -621,12 +637,8 @@ async function refreshSummary() {
 }
 
 async function viewOverview(view) {
-  const [summary, applications] = await Promise.all([
-    api("/api/summary"),
-    api("/api/applications"),
-  ]);
+  const [summary, waiting] = await Promise.all([api("/api/summary"), fetchWaiting()]);
   state.summary = summary;
-  state.applications = applications;
   const runsData = await api("/api/runs?limit=5");
   const scored = summary.matched;
   const stages = [
@@ -685,7 +697,6 @@ async function viewOverview(view) {
       glow: true,
     },
   ];
-  const open = applications.filter((a) => a.status !== "applied" && a.status !== "skipped");
   const headline =
     summary.needsYou > 0
       ? `${summary.applied} applied, ${summary.needsYou} waiting on you`
@@ -711,10 +722,7 @@ async function viewOverview(view) {
         )
         .join("")}
     </div>
-    <div class="panel">
-      <div class="panel-head"><h2>Waiting on you</h2>${open.length ? `<span class="muted small">${open.length} open</span>` : ""}</div>
-      <div class="list" data-max-items="5">${open.length ? open.map(applicationItem).join("") : `<div class="empty">Nothing waiting on you. Queued jobs are on the <a href="#/jobs">Jobs</a> page.</div>`}</div>
-    </div>
+    <div class="panel" id="waiting">${waitingPanel(waiting)}</div>
     <div class="stack">
       <div class="panel">
         <h2>Start a run</h2>
@@ -734,42 +742,55 @@ async function viewOverview(view) {
     </div>
   </div>`;
   startFunnel($("#funnel-canvas"), stages);
-  capLists(view);
 }
 
-/**
- * Lists marked data-max-items show that many items and scroll for the rest. Items differ in
- * height, so the cap is measured where the next item starts, again whenever the width changes.
- */
-let listObserver = null;
-function capLists(root) {
-  listObserver?.disconnect();
-  const lists = $$("[data-max-items]", root);
-  const fit = () => {
-    for (const list of lists) {
-      const next = list.children[Number(list.dataset.maxItems)];
-      list.classList.toggle("capped", Boolean(next));
-      list.style.maxHeight = next ? `${next.offsetTop - list.offsetTop}px` : "";
-      markListEnd(list);
-    }
-  };
-  listObserver = new ResizeObserver(fit);
-  for (const list of lists) listObserver.observe(list.parentElement);
-  fit();
+/* ---------- waiting on you: three at a time, paged by cursor ---------- */
+const WAITING_PAGE = 3;
+// The page shown (its query) and the position of its first item, kept across reloads of the
+// overview so acting on an item stays on the same page.
+const waitingState = { query: "", start: 1 };
+
+async function fetchWaiting() {
+  const page = await api(`/api/applications${waitingState.query ? `?${waitingState.query}` : ""}`);
+  if (page.items.length || !waitingState.query) return page;
+  // Every item on this page was resolved: back to the newest.
+  Object.assign(waitingState, { query: "", start: 1 });
+  return api("/api/applications");
 }
 
-/** The fade under a capped list shows only while there is more below. */
-function markListEnd(list) {
-  list.classList.toggle("at-end", list.scrollTop + list.clientHeight >= list.scrollHeight - 2);
+async function pageWaiting(direction, cursor) {
+  const shown = $$("#waiting .item").length;
+  waitingState.query = `${direction === "next" ? "after" : "before"}=${encodeURIComponent(cursor)}`;
+  waitingState.start =
+    direction === "next"
+      ? waitingState.start + shown
+      : Math.max(1, waitingState.start - WAITING_PAGE);
+  const page = await api(`/api/applications?${waitingState.query}`);
+  // Back at the newest page: show it as the first page, so new items appear on reload.
+  if (!page.prev) Object.assign(waitingState, { query: "", start: 1 });
+  $("#waiting").innerHTML = waitingPanel(page);
 }
-// Scroll events don't bubble: one capturing listener serves every capped list.
-document.addEventListener(
-  "scroll",
-  (e) => {
-    if (e.target instanceof Element && e.target.matches(".list.capped")) markListEnd(e.target);
-  },
-  true,
-);
+
+const waitingButton = (direction, label, cursor) =>
+  iconButton(
+    direction,
+    label,
+    `data-waiting-page="${direction}" data-cursor="${esc(cursor ?? "")}" ${cursor ? "" : "disabled"}`,
+  );
+
+function waitingPanel(page) {
+  const { start } = waitingState;
+  const end = start + page.items.length - 1;
+  const count = start === end ? `${start} of ${page.total}` : `${start}–${end} of ${page.total}`;
+  const head =
+    page.total > page.items.length || waitingState.query
+      ? `<div class="cursor-pager">${waitingButton("prev", "Newer", page.prev)}<span class="pager-count muted small">${count}</span>${waitingButton("next", "Older", page.next)}</div>`
+      : page.total
+        ? `<span class="muted small">${page.total} open</span>`
+        : "";
+  return `<div class="panel-head"><h2>Waiting on you</h2>${head}</div>
+    <div class="list">${page.items.length ? page.items.map(applicationItem).join("") : `<div class="empty">Nothing waiting on you. Queued jobs are on the <a href="#/jobs">Jobs</a> page.</div>`}</div>`;
+}
 
 function applicationItem(a) {
   const actions = [
@@ -1221,6 +1242,8 @@ const ICON_PATHS = {
   edit: "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4",
   trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+  prev: "M15 6l-6 6 6 6",
+  next: "M9 6l6 6-6 6",
   system: "M3 5h18v11H3zM8 20h8M12 16v4",
   dark: "M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z",
   light:
@@ -2193,6 +2216,7 @@ document.addEventListener("click", async (e) => {
 
   if (t.id === "lock-now") return lockNow();
   if (d.signin) return startRun({ command: "login", site: d.signin }, true);
+  if (d.waitingPage) return pageWaiting(d.waitingPage, d.cursor);
   if ("downloadBrowser" in d) return startRun({ command: "browser_install" }, false);
   if (d.clearSecret) {
     t.disabled = true;

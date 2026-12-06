@@ -12,6 +12,37 @@ import {
   type WorkMode,
 } from "../types.ts";
 
+/** A position in the open-applications list: the (at, jobId) of an item, newest first. */
+export const Cursor = z.object({ at: z.string(), jobId: z.string() }).strict();
+export type Cursor = z.infer<typeof Cursor>;
+
+/** Opaque to the page: base64url JSON. */
+export const encodeCursor = (c: Cursor): string =>
+  Buffer.from(JSON.stringify(c)).toString("base64url");
+
+export function decodeCursor(text: string): Cursor | null {
+  try {
+    const parsed = Cursor.safeParse(JSON.parse(Buffer.from(text, "base64url").toString("utf8")));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    // Not base64url JSON at all.
+    return null;
+  }
+}
+
+export interface ApplicationsPage {
+  items: ApplicationRecord[];
+  total: number;
+  next: Cursor | null;
+  prev: Cursor | null;
+}
+
+const edge = (a: ApplicationRecord | undefined): Cursor | null =>
+  a ? { at: a.at, jobId: a.jobId } : null;
+
+/** Waiting on the user: everything but applied and skipped. */
+const OPEN = "status NOT IN ('applied', 'skipped')";
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS jobs (
@@ -60,6 +91,7 @@ CREATE TABLE IF NOT EXISTS applications (
   screenshot TEXT,
   cover_letter_path TEXT
 );
+CREATE INDEX IF NOT EXISTS applications_at ON applications(at, job_id);
 CREATE TABLE IF NOT EXISTS rejected (
   job_id TEXT PRIMARY KEY,
   reason TEXT NOT NULL,
@@ -339,6 +371,45 @@ export class StateStore {
         rec.screenshot,
         rec.coverLetterPath,
       );
+  }
+
+  /**
+   * One page of open applications, newest first (`at DESC, job_id DESC`). Keyset paging: `after`
+   * continues past an item, `before` goes back from one, so pages stay right while items are added
+   * or resolved.
+   */
+  openApplicationsPage(q: { limit: number; after?: Cursor; before?: Cursor }): ApplicationsPage {
+    const total = Number(
+      (this.db.prepare(`SELECT COUNT(*) n FROM applications WHERE ${OPEN}`).get() as Row).n,
+    );
+    const back = q.before !== undefined;
+    const from = q.after ?? q.before;
+    // One extra row tells whether there is another page in the direction of travel.
+    const rows = (
+      from
+        ? this.db
+            .prepare(
+              `SELECT * FROM applications WHERE ${OPEN} AND (at, job_id) ${back ? ">" : "<"} (?, ?)
+               ORDER BY at ${back ? "ASC" : "DESC"}, job_id ${back ? "ASC" : "DESC"} LIMIT ?`,
+            )
+            .all(from.at, from.jobId, q.limit + 1)
+        : this.db
+            .prepare(
+              `SELECT * FROM applications WHERE ${OPEN} ORDER BY at DESC, job_id DESC LIMIT ?`,
+            )
+            .all(q.limit + 1)
+    ) as Row[];
+    const more = rows.length > q.limit;
+    const page = rows.slice(0, q.limit).map(rowToApplication);
+    if (back) page.reverse();
+    return {
+      items: page,
+      total,
+      // Going forward, there is a page before (we came from one) and maybe one after; going back,
+      // the reverse.
+      next: (back ? page.length > 0 : more) ? edge(page.at(-1)) : null,
+      prev: (back ? more : from !== undefined && page.length > 0) ? edge(page[0]) : null,
+    };
   }
 
   listApplications(): ApplicationRecord[] {
