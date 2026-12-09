@@ -18,3 +18,9 @@ Always load the skills that match the task before starting it (Skill tool). Proj
 | Visual or layout work on the dashboard            | `frontend-design:frontend-design`                                    |
 | Reviewing a change                                | `code-review`                                                        |
 | Anything touching the Claude API or models        | `claude-api`                                                         |
+
+## Worktrees
+
+Do not create a git worktree unless the task needs one (for example, parallel jobs that would
+otherwise edit the same checkout). When work in a worktree is finished, push its branch, open the
+PR, and then delete the worktree.
