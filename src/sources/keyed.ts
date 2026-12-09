@@ -188,19 +188,20 @@ export const joobleSource = (s: SourceSettings["jooble"]): JobSource => ({
 // ---------- Findwork ----------
 
 export interface FindworkJob {
-  id: number;
-  role: string;
+  id: number | string;
+  /** Null on some postings (the title then turns up in `location`); those are skipped. */
+  role: string | null;
   company_name: string;
   employment_type: string | null;
   location: string;
   remote: boolean;
   url: string;
-  text: string;
+  text: string | null;
   date_posted: string;
   keywords: string[] | null;
 }
 
-export function mapFindwork(j: FindworkJob): Job {
+export function mapFindwork(j: FindworkJob & { role: string }): Job {
   return {
     id: `findwork:${j.id}`,
     source: "findwork",
@@ -214,7 +215,7 @@ export function mapFindwork(j: FindworkJob): Job {
     ...noSalary(),
     applicants: null,
     postedAt: isoDate(j.date_posted),
-    description: truncate(htmlToText(j.text)),
+    description: truncate(htmlToText(j.text ?? "")),
     tags: j.keywords ?? [],
   };
 }
@@ -229,6 +230,8 @@ export const findworkSource = (s: SourceSettings["findwork"]): JobSource => ({
         `https://findwork.dev/api/jobs/?search=${encodeURIComponent(term)}&remote=true&sort_by=date`,
         { headers: { authorization: `Token ${s.token}` } },
       );
-      return data.results.map(mapFindwork);
+      return data.results
+        .filter((j): j is FindworkJob & { role: string } => Boolean(j.role))
+        .map(mapFindwork);
     }),
 });

@@ -12,6 +12,7 @@ import { ensureTailoredCv } from "./cv/tailor.ts";
 import { applyToJob } from "./apply/applier.ts";
 import { matchJobs } from "./match/matcher.ts";
 import { extractProfile, findCv, inputsHash, readInstructions } from "./profile/extract.ts";
+import { keepValidJobs } from "./sources/common.ts";
 import { selectSources } from "./sources/index.ts";
 import { ControlStore } from "./store/control.ts";
 import { StateStore } from "./store/state.ts";
@@ -101,11 +102,14 @@ export interface SearchOptions {
 
 const jobSearch = async (s: JobSource, opts: SearchContext) => {
   try {
-    const jobs = await s.search({
-      criteria: opts.criteria,
-      keywords: opts.keywords,
-      limit: opts.limit,
-    });
+    const jobs = keepValidJobs(
+      s.name,
+      await s.search({
+        criteria: opts.criteria,
+        keywords: opts.keywords,
+        limit: opts.limit,
+      }),
+    );
     log.info(`  ${s.name}: ${jobs.length} jobs`);
     return jobs;
   } catch (err) {

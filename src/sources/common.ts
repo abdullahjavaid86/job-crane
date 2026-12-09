@@ -1,5 +1,30 @@
-import type { EmploymentType, Job, WorkMode } from "../types.ts";
+import { Job, type EmploymentType, type WorkMode } from "../types.ts";
 import { parseSalaryText } from "../filter/rate.ts";
+import { log } from "../log.ts";
+
+/**
+ * Job boards send incomplete postings now and then (a null title, a missing URL). One such job
+ * would fail the whole database write, so each source's jobs are checked here and bad ones skipped.
+ */
+export function keepValidJobs(source: string, jobs: unknown[]): Job[] {
+  const kept: Job[] = [];
+  const skipped: string[] = [];
+  for (const raw of jobs) {
+    const r = Job.safeParse(raw);
+    if (r.success) {
+      kept.push(r.data);
+      continue;
+    }
+    const id = (raw as { id?: unknown } | null)?.id;
+    const fields = [...new Set(r.error.issues.map((i) => String(i.path[0] ?? "job")))];
+    skipped.push(`${typeof id === "string" ? id : "(no id)"} (${fields.join(", ")})`);
+  }
+  if (skipped.length)
+    log.warn(
+      `${source}: skipped ${skipped.length} jobs with missing or malformed fields: ${skipped.join("; ")}`,
+    );
+  return kept;
+}
 
 const USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36";

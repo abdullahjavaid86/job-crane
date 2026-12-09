@@ -2,7 +2,7 @@
 
 The whole picture in one read, so agents do not have to scan the code. Keep it current: any change
 to architecture, data, commands, routes, or conventions updates this file in the same change.
-Last updated: 2026-12-05.
+Last updated: 2026-12-09.
 
 ## What it is
 
@@ -175,6 +175,10 @@ interface (`src/llm/types.ts`). Run settings (Settings page) choose provider and
 - `tests/fixtures` are byte-exact captures and excluded from oxfmt (it rewrote HTML attributes once).
 - Keyed sources must never put the request URL in errors: Adzuna/Jooble carry the key in it.
 - Jooble ids are 64-bit; they are kept as strings before JSON parsing.
+- Job boards send incomplete postings (Findwork: `role: null`). `keepValidJobs`
+  (`src/sources/common.ts`) checks each source's jobs against the `Job` schema in `pipeline.ts`
+  and skips bad ones with a warning, since one bad row fails the whole `upsertJobs` transaction.
+  schema.org JSON-LD fields can be one value or a list (Wellfound's `applicantLocationRequirements`).
 - The page is plain JS with no build; event handling is delegated (`document` click/change/submit
   listeners dispatch on `data-*` attributes).
 - Playwright's own Chromium is launched with no `executablePath`: given one, headless pages use the
