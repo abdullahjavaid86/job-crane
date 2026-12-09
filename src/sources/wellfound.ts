@@ -70,7 +70,8 @@ interface LdPosting {
   description?: string;
   datePosted?: string;
   jobLocationType?: string;
-  applicantLocationRequirements?: Array<{ name?: string }>;
+  /** schema.org allows one value or a list here, and Wellfound sends both. */
+  applicantLocationRequirements?: { name?: string } | Array<{ name?: string }>;
 }
 
 /** Job pages carry a schema.org JobPosting with the full description. */
@@ -81,7 +82,9 @@ export function parseWellfoundJob(html: string): WellfoundDetail {
   return {
     description: htmlToText(ld.description ?? ""),
     remote: ld.jobLocationType === "TELECOMMUTE",
-    countries: (ld.applicantLocationRequirements ?? []).flatMap((r) => (r.name ? [r.name] : [])),
+    countries: [ld.applicantLocationRequirements ?? []]
+      .flat()
+      .flatMap((r) => (r.name ? [r.name] : [])),
     postedAt: isoDate(ld.datePosted),
   };
 }

@@ -20,6 +20,7 @@ import { applySourcePatch, SourceSettings } from "../src/sources/settings.ts";
 import { mapWellfound, parseWellfoundJob, parseWellfoundRole } from "../src/sources/wellfound.ts";
 import { mapYc, parseYcJob, parseYcList, postedFromAge } from "../src/sources/ycombinator.ts";
 import { DEFAULT_CRITERIA, Job } from "../src/types.ts";
+import { keepValidJobs } from "../src/sources/common.ts";
 
 const fixture = (name: string) =>
   fs.readFileSync(path.join(import.meta.dirname, "fixtures", "sources", name), "utf8");
@@ -150,6 +151,14 @@ describe("Hacker News: Who is hiring", () => {
   });
 });
 
+/** A Wellfound job page whose JSON-LD carries the given `applicantLocationRequirements`. */
+const page = (req: unknown) =>
+  `<script type="application/ld+json">${JSON.stringify({
+    description: "<p>Build things</p>",
+    jobLocationType: "TELECOMMUTE",
+    applicantLocationRequirements: req,
+  })}</script>`;
+
 describe("Wellfound", () => {
   it("joins each listing with its company", () => {
     const rows = parseWellfoundRole(fixture("wellfound-role.html"));
@@ -169,6 +178,13 @@ describe("Wellfound", () => {
       url: "https://wellfound.com/jobs/5154538-software-engineer",
     });
     expect(j.salaryText).toBe("$80k – $120k");
+  });
+  it("reads a single applicant location given as an object, not a list", () => {
+    expect(parseWellfoundJob(page({ "@type": "Country", name: "Canada" })).countries).toEqual([
+      "Canada",
+    ]);
+    expect(parseWellfoundJob(page([{ name: "Canada" }, {}])).countries).toEqual(["Canada"]);
+    expect(parseWellfoundJob(page(undefined)).countries).toEqual([]);
   });
   it("maps a listing without its detail page", () => {
     const [row] = parseWellfoundRole(fixture("wellfound-role.html"));
@@ -282,6 +298,20 @@ describe("sources that need a key", () => {
     });
   });
 
+  it("Findwork: a posting without a role does not break the search", async () => {
+    const data = json<{ results: Array<Record<string, unknown>> }>("findwork.json");
+    data.results.push(
+      { ...data.results[0], id: "QGBeJzn", role: null },
+      { ...data.results[0], id: "noText", text: null },
+    );
+    stubKeyed(JSON.stringify(data));
+    const jobs = await findworkSource({ token: "fw-token" }).search(ctx(["python"]));
+    const ids = jobs.map((j) => j.id);
+    expect(ids).not.toContain("findwork:QGBeJzn");
+    expect(jobs.find((j) => j.id === "findwork:noText")?.description).toBe("");
+    for (const j of jobs) valid(j);
+  });
+
   it("says the key was rejected, without the key or URL in the message", async () => {
     for (const [source, label] of [
       [adzunaSource({ appId: "id1", appKey: "key-secret-1", country: "gb" }), "Adzuna"],
@@ -353,5 +383,51 @@ describe("source registry", () => {
       indeed: "ready",
     });
     expect(cat.find((s) => s.name === "indeed")?.needsBrowser).toBe(true);
+  });
+});
+
+const good = (id: string): Job => ({
+  id,
+  source: "x",
+  title: "Engineer",
+  company: "Acme",
+  url: "https://example.com",
+  location: "Remote",
+  workMode: "remote",
+  employmentType: "full_time",
+  salaryText: "",
+  salaryMin: null,
+  salaryMax: null,
+  salaryCurrency: null,
+  salaryPeriod: null,
+  applicants: null,
+  postedAt: null,
+  description: "",
+  tags: [],
+});
+
+describe("keepValidJobs", () => {
+  it("drops jobs missing required fields and warns with the source, id and fields", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const kept = keepValidJobs("findwork", [
+      good("x:1"),
+      { ...good("x:2"), title: null },
+      { ...good("x:3"), company: undefined, url: 5 },
+      good("x:4"),
+    ]);
+    expect(kept.map((j) => j.id)).toEqual(["x:1", "x:4"]);
+    const msg = warn.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(msg).toContain("findwork: skipped 2 jobs with missing or malformed fields");
+    expect(msg).toContain("x:2 (title)");
+    expect(msg).toContain("x:3 (company, url)");
+    warn.mockRestore();
+  });
+
+  it("keeps everything and stays quiet when all jobs are valid", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(keepValidJobs("x", [good("x:1")])).toHaveLength(1);
+    expect(keepValidJobs("x", [])).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
